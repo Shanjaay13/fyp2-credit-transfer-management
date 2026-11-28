@@ -1,0 +1,51 @@
+{
+  "source_file": "comprumy_plo.sql",
+  "sha256": "3a113d2f66ad057f2b5046e737dd5398da24d31d354885f587ecb360859c326b",
+  "tables": {
+    "students": [
+      "id",
+      "student_id",
+      "student_name",
+      "programme",
+      "created_at",
+      "updated_at",
+      "semester_id"
+    ],
+    "results": [
+      "id",
+      "std_id",
+      "assessment_id",
+      "o_marks",
+      "w_marks",
+      "created_at",
+      "updated_at"
+    ],
+    "modules": [
+      "id",
+      "lect_id",
+      "module_code",
+      "module_name",
+      "num_assessments",
+      "created_at",
+      "updated_at",
+      "semester_id"
+    ],
+    "assessments": [
+      "id",
+      "module_id",
+      "assessment_name",
+      "weightage",
+      "is_final",
+      "created_at",
+      "updated_at"
+    ],
+    "semesters": [
+      "id",
+      "name",
+      "created_at",
+      "updated_at"
+    ]
+  },
+  "student_inserts_present": false,
+  "result_inserts_present": false
+}

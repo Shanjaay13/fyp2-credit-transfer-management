@@ -1,0 +1,1 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Exemption worksheet · {{$a->name}}</title><script src="{{ asset('js/worksheet-fit.js') }}?v=20261126c" defer></script></head><body class="worksheet-standalone">@include('workflows.exemption-sheet')</body></html>

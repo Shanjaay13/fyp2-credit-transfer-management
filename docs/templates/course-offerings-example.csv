@@ -1,0 +1,6 @@
+SAMPLECOURSE,INTAKE C
+Semester,Module Code,Module Name,Credit Value,Jan-27,May-27,Sep-27,Prerequisites
+Year 1 Sem 1,SAMPLE101,Fictional Foundations,3,C27,,,
+Year 1 Sem 2,SAMPLE102,Fictional Intermediate,3,,C27,,SAMPLE101
+Year 1 Sem 3,SAMPLE103,Fictional Project,3,,,C27,SAMPLE102
+,Total:,Total:,9,,,,

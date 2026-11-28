@@ -1,0 +1,16 @@
+const {readFileSync}=require('node:fs');const {resolve}=require('node:path');const vm=require('node:vm');const assert=require('node:assert/strict');
+const source=readFileSync(resolve(__dirname,'../../resources/views/admin/dashboard.blade.php'),'utf8');
+const start=source.indexOf('    function filterAdminDirectoryCategory');const end=source.indexOf('    // Track Reviewer assignment',start);
+const row=(name,id,cat)=>({style:{},getAttribute:key=>({'data-name':name,'data-id':id,'data-email':id+'@test.test','data-cat':cat})[key]});
+const rows=[row('Alpha','ONE','normal'),row('Beta','TWO','credit')];
+const makeSection=members=>({style:{},querySelectorAll:()=>members});
+const ids={'sec-ct':makeSection([rows[1]]),'sec-normal':makeSection([rows[0]]),'sec-international':makeSection([]),'sec-exchange':makeSection([]),'sec-direct':makeSection([]),'admin-dir-count-summary':{textContent:''},'admin-directory-empty':{hidden:true}};
+const context={document:{getElementById:id=>ids[id],querySelectorAll:()=>[]},activeDirCategory:'all',activeDirSearch:''};
+vm.createContext(context);vm.runInContext(source.slice(start,end),context);
+context.filterAdminDirectorySearch('');assert.equal(ids['sec-international'].style.display,'none');assert.equal(ids['sec-normal'].style.display,'');
+context.filterAdminDirectorySearch('Alpha');assert.equal(rows[0].style.display,'');assert.equal(rows[1].style.display,'none');
+context.filterAdminDirectoryCategory('credit');assert.equal(rows[0].style.display,'none');assert.equal(rows[1].style.display,'none');assert.equal(ids['admin-directory-empty'].hidden,false);
+context.filterAdminDirectorySearch('');assert.equal(rows[1].style.display,'');assert.equal(rows[0].style.display,'none');assert.equal(ids['admin-directory-empty'].hidden,true);
+context.filterAdminDirectoryCategory('all');assert.equal(rows[0].style.display,'');assert.equal(rows[1].style.display,'');
+context.filterAdminDirectorySearch('TWO');assert.equal(rows[1].style.display,'');assert.equal(rows[0].style.display,'none');
+console.log('Directory filters passed: combined category/search state, empty category suppression, clear empty feedback and restored records.');

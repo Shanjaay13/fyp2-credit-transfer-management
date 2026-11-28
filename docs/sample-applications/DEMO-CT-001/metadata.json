@@ -1,0 +1,7 @@
+{
+  "ref": "DEMO-CT-001",
+  "name": "DEMO - Test Applicant 1",
+  "email": "applicant1@example.test",
+  "student": "DEMO-STUDENT",
+  "payment": "DEMO-PAYMENT-1"
+}
