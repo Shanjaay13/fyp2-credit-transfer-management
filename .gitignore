@@ -25,3 +25,10 @@ _ide_helper.php
 Homestead.json
 Homestead.yaml
 Thumbs.db
+
+# Runtime configuration and local database files
+.env.*
+!.env.example
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal

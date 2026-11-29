@@ -19,6 +19,12 @@
         @if (! $fresh)
             <p>Results may be unavailable or out of date until the next successful source check.</p>
         @endif
+        @if (auth()->user()?->portalRole() === 'admin' && $ploSourceStatus['configured'])
+            <form method="post" action="{{ route('portal.admin.plo.check') }}">
+                @csrf
+                <button class="sidebar-plo-check" type="submit">Check PLO results</button>
+            </form>
+        @endif
         @if ($ploSourceStatus['unverified_count'])
             <p>{{ $ploSourceStatus['unverified_count'] }} unverified result records are excluded from academic totals.</p>
         @endif

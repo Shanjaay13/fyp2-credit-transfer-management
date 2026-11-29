@@ -21,9 +21,12 @@ def listening(port):
 def main():
     portal=Path(__file__).resolve().parents[1]
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--study-plan-path',type=Path,default=portal.parent/'StudyPlan')
-    parser.add_argument('--plo-path',type=Path,default=portal.parent/'PLO')
-    parser.add_argument('--database-dir',type=Path,default=portal.parents[1]/'work/plo-database')
+    companions = portal / 'companions'
+    default_companions = companions if companions.is_dir() else portal.parent
+    parser.add_argument('--study-plan-path',type=Path,default=default_companions/'StudyPlan')
+    parser.add_argument('--plo-path',type=Path,default=default_companions/'PLO')
+    parser.add_argument('--database-dir',type=Path,
+                        default=portal.parent/'plo-database' if companions.is_dir() else portal.parents[1]/'plo-database')
     parser.add_argument('--check',action='store_true',help='Check local service ports without starting processes')
     args=parser.parse_args();env=settings(portal/'.env');plo_env=settings(args.plo_path/'.env')
     portal_port=urlparse(env.get('APP_URL','http://127.0.0.1:8765')).port or 8000
@@ -53,8 +56,9 @@ def main():
     try:
         host=plo_env.get('DB_HOST','127.0.0.1')
         if host in ('127.0.0.1','localhost') and not listening(db_port):
-            binary=os.environ.get('PLO_DATABASE_BINARY') or shutil.which('mariadbd') or '/opt/homebrew/opt/mariadb@10.11/bin/mariadbd'
-            if not Path(binary).exists() or not args.database_dir.is_dir():raise RuntimeError('Start the configured PLO database, or supply --database-dir with a prepared working copy. This launcher never initializes or imports data.')
+            compatible_binary=Path('/opt/homebrew/opt/mariadb@10.11/bin/mariadbd')
+            binary=os.environ.get('PLO_DATABASE_BINARY') or (str(compatible_binary) if compatible_binary.exists() else shutil.which('mariadbd'))
+            if not binary or not Path(binary).exists() or not args.database_dir.is_dir():raise RuntimeError('Start the configured PLO database, or supply --database-dir with a prepared working copy. This launcher never initializes or imports data.')
             process=start([binary,'--no-defaults','--datadir='+str(args.database_dir.resolve()),'--socket=/tmp/fyp-plo.sock','--port='+str(db_port),'--bind-address=127.0.0.1','--pid-file='+str(args.database_dir.resolve()/'server.pid'),'--log-error='+str(args.database_dir.resolve()/'server-error.log')],portal)
             ready(db_port,process)
         if not listening(plo_port):

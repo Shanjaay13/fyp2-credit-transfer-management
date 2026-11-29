@@ -18,3 +18,13 @@ php artisan test --compact --filter='RoleRequirementsWorkflowTest|TranscriptRead
 ```
 
 The release contains application source, dependency locks, compiled assets, migrations, tests and fictional examples. Live databases, account secrets and private uploads are excluded.
+
+## Academic Hub companion services
+
+The [PLO Assessment System](companions/PLO/) and [standalone Study Plan Management app](companions/StudyPlan/) are included as separate source folders. Credit Transfer can run on its own. The apps retain separate sign-ins and data stores.
+
+- **PLO:** follow the companion README to install its dependencies, create its private configuration and connect its authorised MariaDB database. Give the Credit Transfer connector a separate SELECT-only PLO account. In Credit Transfer, expand **PLO** in the System Administrator sidebar and choose **Check PLO results** to run a manual check.
+- **Study Plan Management:** serve only the companion's `public/` directory. Copy `public/config.example.js` to `public/config.js` and configure a working Supabase project with a browser publishable key. A reachable sign-in page is separate from access to saved plans.
+- Set `PLO_SYSTEM_URL` and `STUDY_PLAN_SYSTEM_URL` in the portal's private `.env` to the corresponding services. For local setup, `python3 tools/start-academic-hub.py --check` checks the service ports. The same launcher, without `--check`, can start the prepared services.
+
+The companion source ships without database snapshots, saved results, upload folders or live credentials. The PLO spreadsheet downloads are blank templates. See each companion's README for setup and production limitations.

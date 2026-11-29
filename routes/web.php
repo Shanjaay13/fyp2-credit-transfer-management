@@ -316,6 +316,7 @@ Route::middleware(['auth', 'mfa'])->name('portal.')->group(function () {
         Route::post('/people/{id}/archive', [RoleAdministrationController::class, 'archive'])->name('archive');
         Route::post('/people/{id}/restore', [RoleAdministrationController::class, 'archive'])->name('restore');
         Route::get('/audit', [RoleAdministrationController::class, 'audit'])->name('audit');
+        Route::post('/plo/check', [AdminController::class, 'triggerSync'])->middleware('throttle:3,1')->name('plo.check');
         Route::match(['get', 'post'], '/intake-rotation', [RoleAdministrationController::class, 'rotation'])->name('rotation');
         Route::match(['get', 'post'], '/credit-limits', [RoleAdministrationController::class, 'creditLimits'])->name('credit-limits');
     });

@@ -804,11 +804,15 @@ class AdminController extends Controller
             ], $ok ? 200 : 503);
         }
 
+        if (! $ok) {
+            return back()->withErrors(['plo' => $msg]);
+        }
+
         if (count($results['warnings']) > 0) {
             return back()->with('success', $msg)->with('warnings', $results['warnings']);
         }
 
-        return back()->with('success', $msg.' Synchronization completed successfully.');
+        return back()->with('success', $msg);
     }
 
     /**

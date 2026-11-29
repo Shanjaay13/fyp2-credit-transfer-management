@@ -11,7 +11,7 @@
     <meta name="author" content="Shanjaay Sivaniswaran">
     
     <!-- Text uses the device’s system fonts; interface icons have accessible text labels. -->
-    <link rel="preload" href="{{ asset('css/academic-design.css') }}?v=20261128a" as="style">
+    <link rel="preload" href="{{ asset('css/academic-design.css') }}?v=20261129a" as="style">
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" media="print" onload="this.media='all'" />
 
     <!-- Custom Vanilla CSS matching Stitch portal -->
@@ -705,7 +705,7 @@
 <script src="{{ asset('js/portal.js') }}?v=20261028d" defer></script>
 <script type="application/json" id="portal-form-feedback">{!! json_encode(['old'=>collect(session()->getOldInput())->reject(fn($value,$key)=>preg_match('/password|token|secret|credential|mfa|recovery|^code$/i',$key))->all(),'errors'=>$errors->getMessages()],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) !!}</script>
 <script src="{{ asset('js/usability.js') }}?v=20261128b" defer></script>
-<link rel="stylesheet" href="{{ asset('css/academic-design.css') }}?v=20261128a">
+<link rel="stylesheet" href="{{ asset('css/academic-design.css') }}?v=20261129a">
 <script src="{{asset('js/portal-hints.js')}}?v=20261125h" defer></script>
 @auth<script type="application/json" id="fictional-value-map">{!! json_encode(\App\Services\FictionalPresentation::map(),JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) !!}</script>@endauth
 <script src="{{asset('js/portal-navigation.js')}}?v=20261125h" defer></script>

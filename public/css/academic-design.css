@@ -152,4 +152,17 @@ body.portal .aside-sidebar .sidebar-nav .admin-nav-group{margin:14px 0!important
 .portal .sidebar-plo-dot.is-verified { background: #31836b; }
 .portal .sidebar-plo-details { padding: 0 8px 4px; overflow-wrap: anywhere; }
 .portal .sidebar-plo-details p { margin: 6px 0; }
+.portal .sidebar-plo-check {
+    min-height: 44px;
+    margin-block: 8px;
+    padding: 6px 10px;
+    border: 1px solid currentColor;
+    border-radius: 6px;
+    color: var(--ac-ink);
+    background: transparent;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+}
+.portal .sidebar-plo-check:hover { background: #eaf4ef; }
 .portal.sidebar-collapsed .sidebar-plo-status { display: none; }
