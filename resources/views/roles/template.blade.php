@@ -32,6 +32,38 @@
 <label>Prerequisite codes, comma separated<input name="prerequisites"></label><label>Confirmed terms, comma separated<input name="offerings" placeholder="2027-01, 2027-05"></label></div>
 <button class="wf-button">Save subject and placement</button></form></details>
 @endif
+@if($template->modules->isNotEmpty() && (auth()->user()->isDean() || $mappingEvidence->isNotEmpty()))
+<details class="wf-panel" id="module-matching-evidence" @if(request()->filled('evidence') || $errors->mappingEvidence->any() || session('success') === 'Module matching evidence saved.') open @endif>
+    <summary>Module evidence for equivalent-module suggestions</summary>
+    @if(auth()->user()->isDean())<p>Enter the official outline and learning outcomes for this version of the intake template.</p>@endif
+    @foreach($template->modules as $module)
+        @php($evidence = $mappingEvidence->get($module->id))
+        @continue(!$evidence && !auth()->user()->isDean())
+        <details id="module-evidence-{{ $module->id }}" @if(((int) old('module_id') === $module->id || request()->integer('evidence') === $module->id)) open @endif>
+            <summary>{{ $module->module_code }} · {{ $module->module_name }} @if($evidence) · Evidence on file @endif</summary>
+            @if(auth()->user()->isDean())
+            <form method="post" action="{{ route('portal.templates.mapping-evidence', [$template, $module]) }}">
+                @csrf
+                <input type="hidden" name="module_id" value="{{ $module->id }}">
+                @if((int) old('module_id') === $module->id && $errors->mappingEvidence->any())
+                    <ul class="wf-error" role="alert">@foreach($errors->mappingEvidence->all() as $error)<li>{{ $error }}</li>@endforeach</ul>
+                @endif
+                <div class="wf-grid">
+                    <label>Official source reference<input name="source_reference" maxlength="255" required value="{{ (int) old('module_id') === $module->id ? old('source_reference') : $evidence?->source_reference }}"></label>
+                    <label>Module outline<textarea name="outline" maxlength="4000" rows="4">{{ (int) old('module_id') === $module->id ? old('outline') : $evidence?->outline }}</textarea></label>
+                    <label>Learning outcomes<textarea name="learning_outcomes" maxlength="4000" rows="4">{{ (int) old('module_id') === $module->id ? old('learning_outcomes') : $evidence?->learning_outcomes }}</textarea></label>
+                </div>
+                <button class="wf-button">Save module evidence</button>
+            </form>
+            @else
+                <p><strong>Official source reference</strong> {{ $evidence->source_reference }}</p>
+                @if($evidence->outline)<h3>Module outline</h3><p class="wf-detail">{{ $evidence->outline }}</p>@endif
+                @if($evidence->learning_outcomes)<h3>Learning outcomes</h3><p class="wf-detail">{{ $evidence->learning_outcomes }}</p>@endif
+            @endif
+        </details>
+    @endforeach
+</details>
+@endif
 <details class="wf-panel"><summary>Duplicate template or semester</summary>
 <form method="POST" action="{{ route('portal.templates.duplicate', $template) }}">@csrf<div class="wf-grid">
 <label>New admission intake<select name="cohort" required>@foreach($intakes as $i)<option value="{{ $i->code }}">{{ $i->name }}</option>@endforeach</select></label>

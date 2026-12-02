@@ -86,10 +86,15 @@ class ExemptionAssessmentController extends Controller
         $assessments = $application->assessments()->with(['rows.module', 'plan', 'reviewer'])->latest('id')->get();
         $term = app(IntakeRotation::class)->cohortTerm($application->intake);
         $group = preg_match('/^Intake ([A-Z0-9_-]+)$/', $application->intake_type, $match) ? $match[1] : null;
-        $plans = StudyPlan::where('program_code', $application->program_code)->where('publication_status', 'published')
+        $programmeName = \App\Models\Program::where('code', $application->program_code)->value('name');
+        $plans = StudyPlan::where('program_code', $application->program_code)->where('publication_status', 'published')->where('is_active', true)
             ->where(fn ($q) => $q->where('admission_intake', $application->intake)->orWhereNull('admission_intake'))
-            ->with('modules')->orderBy('year', 'desc')->get()->filter(fn (StudyPlan $plan) =>
-                $plan->matchesAdmission($application->intake, $term) && (! $group || $plan->intakeKey() === $group));
+            ->with('modules.prerequisite')->latest('updated_at')->latest('id')->get()->filter(fn (StudyPlan $plan) =>
+                $plan->intakeKey() && $plan->matchesAdmission($application->intake, $term)
+                && (! $group || $plan->intakeKey() === $group))
+            ->sortByDesc(fn (StudyPlan $plan) => $plan->admission_intake === $application->intake ? 2
+                : (in_array($term, $plan->scheduledAdmissionTerms(), true) ? 1 : 0))
+            ->unique(fn (StudyPlan $plan) => $plan->intakeKey())->values();
 
         $selected = request()->filled('version') ? $assessments->firstWhere('id', (int) request('version')) : $assessments->first(fn ($item) => $item->reviewer_id === $application->assigned_pic_id && $item->handoff_fingerprint === $application->handoff_fingerprint);
         abort_if(request()->filled('version') && ! $selected, 404);
@@ -100,7 +105,7 @@ class ExemptionAssessmentController extends Controller
         }
 
         $policy = app(Eligibility::class)->policyFor($application);
-        return view('workflows.exemption-form', compact('application', 'assessments', 'plans', 'worksheet', 'selected', 'policy', 'group'));
+        return view('workflows.exemption-form', compact('application', 'assessments', 'plans', 'worksheet', 'selected', 'policy', 'programmeName', 'group'));
     }
 
     public function export(Application $application, string $format)
@@ -131,17 +136,21 @@ class ExemptionAssessmentController extends Controller
         }, $filename, ['Content-Type' => 'text/csv', 'Cache-Control' => 'private, no-store']);
     }
 
-    private function plan(Application $application, int $id, string $track): StudyPlan
+    private function plan(Application $application, int $id, ?string $track = null): StudyPlan
     {
         $plan = StudyPlan::with('modules')->where('program_code', $application->program_code)->where(fn ($q) => $q->where('admission_intake', $application->intake)->orWhereNull('admission_intake'))->findOrFail($id);
-        if ($plan->publication_status !== 'published'
-            || (preg_match('/^Intake ([A-Z0-9_-]+)$/', $application->intake_type, $match) && $track !== $match[1])) {
+        $key = $plan->intakeKey();
+        if ($plan->publication_status !== 'published' || ! $plan->is_active || ! $key
+            || (preg_match('/^Intake ([A-Z0-9_-]+)$/', $application->intake_type, $match) && $key !== $match[1])) {
             throw ValidationException::withMessages(['study_plan_id' => 'Choose a published plan for the applicant’s assigned intake group.']);
         }
         abort_unless($plan->matchesAdmission($application->intake, app(IntakeRotation::class)->cohortTerm($application->intake)), 422,
             'Choose a receiving plan for the applicant’s admission cohort.');
-        if ($plan->curriculum_track_key ? $plan->curriculum_track_key !== $track : ! preg_match('/(?:intake\s*|track\s*|^)'.preg_quote($track, '/').'(?:$|\b)/i', $plan->track)) {
+        if ($track !== null && $track !== $key) {
             throw ValidationException::withMessages(['study_plan_id' => 'Choose an intake plan matching the selected track.']);
+        }
+        if (app(IntakeRotation::class)->template($application->program_code, $application->intake, $key)?->id !== $plan->id) {
+            throw ValidationException::withMessages(['study_plan_id' => 'The receiving plan changed. Reopen the assessment to use the latest published template.']);
         }
 
         return $plan;
@@ -150,9 +159,10 @@ class ExemptionAssessmentController extends Controller
     public function suggest(Request $r, Application $application, ModuleMappingSuggestions $suggestions)
     {
         $application = $this->application($application);
-        $d = $r->validate(['study_plan_id' => 'required|integer', 'intake_track' => 'required|string|regex:/^[A-Z0-9_-]{1,20}$/',
-            'source_code' => 'nullable|string|max:100', 'source_title' => 'required|string|max:255', 'source_credits' => 'required|numeric|min:0.01|max:100']);
-        $plan = $this->plan($application, (int) $d['study_plan_id'], $d['intake_track']);
+        $d = $r->validate(['study_plan_id' => 'required|integer', 'intake_track' => 'nullable|string|regex:/^[A-Z0-9_-]{1,20}$/',
+            'source_code' => 'nullable|string|max:100', 'source_title' => 'required|string|max:255', 'source_credits' => 'required|numeric|min:0.01|max:100',
+            'source_outline' => 'nullable|string|max:4000', 'source_outcomes' => 'nullable|string|max:4000']);
+        $plan = $this->plan($application, (int) $d['study_plan_id'], $d['intake_track'] ?? null);
         $modules = $plan->modules->keyBy('id');
         $precedents = collect();
         if (filled($application->source_institution) && filled($application->source_qualification) && filled($d['source_code'] ?? null)) {
@@ -168,17 +178,22 @@ class ExemptionAssessmentController extends Controller
                 ->whereRaw('LOWER(source_title) = ?', [mb_strtolower($d['source_title'])])
                 ->whereDate('expires_on', '>=', today())
                 ->whereIn('module_id', $modules->keys())
-                ->latest('id')->limit(3)->get(['module_id', 'rationale', 'expires_on'])
+                ->latest('id')->limit(3)->get(['module_id', 'expires_on'])
                 ->map(fn ($precedent) => [
-                    'module_id' => $precedent->module_id, 'rationale' => $precedent->rationale, 'expires_on' => $precedent->expires_on,
+                    'module_id' => $precedent->module_id, 'rationale' => 'An approved precedent matches the source module, institution and qualification.', 'expires_on' => $precedent->expires_on,
                     'code' => $modules[$precedent->module_id]->module_code, 'title' => $modules[$precedent->module_id]->module_name,
                 ]);
         }
 
         return response()->json([
-            'method' => 'lexical_title_similarity', 'automated_credit_award' => false,
+            'method' => 'evidence_weighted_matching', 'automated_credit_award' => false,
             'precedents' => $precedents,
-            'suggestions' => $suggestions->suggest($plan, $d['source_title'], (float) $d['source_credits']),
+            'suggestions' => $suggestions->suggest($plan, $d, $precedents),
+            'template_url' => route('portal.templates.show', $plan),
+            'missing_source' => array_values(array_filter([
+                blank($d['source_outline'] ?? null) ? 'Previous module outline excerpt' : null,
+                blank($d['source_outcomes'] ?? null) ? 'Previous learning outcomes excerpt' : null,
+            ])),
         ])->header('Cache-Control', 'private, no-store');
     }
 
@@ -202,7 +217,7 @@ class ExemptionAssessmentController extends Controller
     {
         $application = $this->application($application);
         abort_unless($r->user()->isDeanPD(), 403);
-        $d = $r->validate(['form_reference' => 'required|string|max:100', 'study_from' => 'required|date_format:Y-m', 'study_to' => 'required|date_format:Y-m|after_or_equal:study_from', 'prior_study_status' => 'required|in:completed,partially_completed,withdrawn', 'source_cgpa' => 'nullable|string|max:30', 'study_plan_id' => 'required|integer', 'intake_track' => 'required|string|regex:/^[A-Z0-9_-]{1,20}$/', 'remarks' => 'nullable|string|max:4000', 'status' => 'required|in:draft,reviewed', 'confirmed' => 'exclude_unless:status,reviewed|required|accepted', 'rows' => 'required|array|min:1|max:100', 'rows.*.source_code' => 'required|string|max:100', 'rows.*.source_title' => 'required|string|max:255', 'rows.*.source_credits' => 'required_if:rows.*.decision,recommend|nullable|numeric|min:0.01|max:100', 'rows.*.source_grade' => 'required_if:rows.*.decision,recommend|nullable|string|max:30', 'rows.*.source_scale' => 'required_if:rows.*.decision,recommend|nullable|string|max:100', 'rows.*.module_id' => 'required|integer|distinct', 'rows.*.mapped_grade' => 'required_if:rows.*.decision,recommend|nullable|string|max:30', 'rows.*.credit_kind' => 'sometimes|required|in:credit,noncredit_waiver,unresolved', 'rows.*.decision' => 'required|in:recommend,decline,clarify', 'rows.*.exempted_credits' => 'required|numeric|min:0|max:100', 'rows.*.rationale' => 'required|string|max:2000']);
+        $d = $r->validate(['form_reference' => 'required|string|max:100', 'study_from' => 'required|date_format:Y-m', 'study_to' => 'required|date_format:Y-m|after_or_equal:study_from', 'prior_study_status' => 'required|in:completed,partially_completed,withdrawn', 'source_cgpa' => 'nullable|string|max:30', 'study_plan_id' => 'required|integer', 'intake_track' => 'nullable|string|regex:/^[A-Z0-9_-]{1,20}$/', 'remarks' => 'nullable|string|max:4000', 'status' => 'required|in:draft,reviewed', 'confirmed' => 'exclude_unless:status,reviewed|required|accepted', 'rows' => 'required|array|min:1|max:100', 'rows.*.source_code' => 'required|string|max:100', 'rows.*.source_title' => 'required|string|max:255', 'rows.*.source_credits' => 'required_if:rows.*.decision,recommend|nullable|numeric|min:0.01|max:100', 'rows.*.source_grade' => 'required_if:rows.*.decision,recommend|nullable|string|max:30', 'rows.*.source_scale' => 'required_if:rows.*.decision,recommend|nullable|string|max:100', 'rows.*.module_id' => 'required|integer|distinct', 'rows.*.mapped_grade' => 'required_if:rows.*.decision,recommend|nullable|string|max:30', 'rows.*.credit_kind' => 'sometimes|required|in:credit,noncredit_waiver,unresolved', 'rows.*.decision' => 'required|in:recommend,decline,clarify', 'rows.*.exempted_credits' => 'required|numeric|min:0|max:100', 'rows.*.rationale' => 'required|string|max:2000']);
         $eligibility = app(Eligibility::class);
         $policy = $eligibility->policyFor($application);
         $transferType = $policy && $d['status'] === 'reviewed'
@@ -216,7 +231,7 @@ class ExemptionAssessmentController extends Controller
             return $row;
         }, $d['rows']);
         Eligibility::rows($d['rows'], (float) ($policy?->rules['conversion_factor'] ?? 1));
-        $plan = $this->plan($application, (int) $d['study_plan_id'], $d['intake_track']);
+        $plan = $this->plan($application, (int) $d['study_plan_id'], $d['intake_track'] ?? null);
         $ids = $plan->modules->pluck('id');
         foreach ($d['rows'] as $i => $row) {
             if (! $ids->contains((int) $row['module_id'])) {
@@ -237,7 +252,7 @@ class ExemptionAssessmentController extends Controller
                 || $application->intake !== $a->intake || $application->intake_type !== $a->intake_type) {
                 throw ValidationException::withMessages(['assessment' => 'The case evidence or intake changed while saving. Review the current case and save again.']);
             }
-            $assessment = $a->assessments()->create(['handoff_fingerprint' => $a->handoff_fingerprint, 'form_reference' => $d['form_reference'], 'study_from' => $d['study_from'], 'study_to' => $d['study_to'], 'prior_study_status' => $d['prior_study_status'], 'source_cgpa' => $d['source_cgpa'] ?? null, 'template_version' => 'RU-ADM-FR-095-v1.0', 'reviewer_id' => $r->user()->id, 'study_plan_id' => $plan->id, 'intake_track' => $d['intake_track'], 'status' => $d['status'], 'remarks' => $d['remarks'] ?? null, 'version' => ($a->assessments()->max('version') ?? 0) + 1, 'reviewed_at' => $d['status'] === 'reviewed' ? now() : null]);
+            $assessment = $a->assessments()->create(['handoff_fingerprint' => $a->handoff_fingerprint, 'form_reference' => $d['form_reference'], 'study_from' => $d['study_from'], 'study_to' => $d['study_to'], 'prior_study_status' => $d['prior_study_status'], 'source_cgpa' => $d['source_cgpa'] ?? null, 'template_version' => 'RU-ADM-FR-095-v1.0', 'reviewer_id' => $r->user()->id, 'study_plan_id' => $plan->id, 'intake_track' => $plan->intakeKey(), 'status' => $d['status'], 'remarks' => $d['remarks'] ?? null, 'version' => ($a->assessments()->max('version') ?? 0) + 1, 'reviewed_at' => $d['status'] === 'reviewed' ? now() : null]);
             $assessment->rows()->createMany($d['rows']);
             if ($d['status'] === 'reviewed') {
                 if ($policy && collect($d['rows'])->contains('decision', 'recommend')) {
@@ -261,7 +276,7 @@ class ExemptionAssessmentController extends Controller
     {
         $application = $this->application($application);
         abort_unless($r->user()->isDeanPD(), 403);
-        $d = $r->validateWithBag('exemptionImport', ['document_id' => 'required|integer', 'study_plan_id' => 'required|integer', 'intake_track' => 'required|string|regex:/^[A-Z0-9_-]{1,20}$/', 'confirmed' => 'required|accepted']);
+        $d = $r->validateWithBag('exemptionImport', ['document_id' => 'required|integer', 'study_plan_id' => 'required|integer', 'intake_track' => 'nullable|string|regex:/^[A-Z0-9_-]{1,20}$/', 'confirmed' => 'required|accepted']);
         $doc = $application->documents()->where('kind', 'credit_transfer')->whereNotNull('verified_at')->find($d['document_id']);
         if (! $doc || ! Storage::disk('local')->fileExists($doc->path)) {
             throw ValidationException::withMessages(['document_id' => 'Choose an available, verified exemption form attached to this case.'])->errorBag('exemptionImport');
@@ -271,14 +286,14 @@ class ExemptionAssessmentController extends Controller
             throw ValidationException::withMessages(['document_id' => 'Choose a completed Raffles exemption form in Excel, CSV or searchable PDF format. Use manual entry for other evidence files.'])->errorBag('exemptionImport');
         }
         try {
-            $plan = $this->plan($application, (int) $d['study_plan_id'], $d['intake_track']);
+            $plan = $this->plan($application, (int) $d['study_plan_id'], $d['intake_track'] ?? null);
             $data = $reader->read(Storage::disk('local')->path($doc->path), $ext, $plan, $application->name);
         } catch (ValidationException $error) {
             throw $error->errorBag('exemptionImport');
         }
         AuditLog::log($r->user()->id, 'Exemption form extracted for review', 'Application #'.$application->id.', document #'.$doc->id.'. No approval or credit awarded.');
 
-        return redirect()->route('exemptions.show', $application)->withInput(array_merge($data, ['study_plan_id' => $plan->id, 'intake_track' => $d['intake_track'], 'status' => 'draft']))
+        return redirect()->route('exemptions.show', $application)->withInput(array_merge($data, ['study_plan_id' => $plan->id, 'intake_track' => $plan->intakeKey(), 'status' => 'draft']))
             ->with('success', 'Exemption rows loaded for review. Complete source codes, grade scales and missing transcript details, resolve target matches, and explicitly save your assessment. '.implode(' ', $data['warnings']));
     }
 }

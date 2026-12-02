@@ -3,7 +3,6 @@
     if (!form) return;
     const container = document.getElementById('mapping-rows');
     const plan = document.getElementById('assessment-plan');
-    const track = document.getElementById('assessment-track');
     const rowTemplate = container.firstElementChild.cloneNode(true);
     const sourceFields = [
         ['source_code', 'Module code', 100],
@@ -12,12 +11,12 @@
         ['source_credits', 'Original credits', null]
     ];
     const field = (row, name) => row.querySelector(`[data-field="${name}"]`);
+    const moduleLabel = (code, title, fallback) => [code.trim(), title.trim()].filter(Boolean).join(' · ') || fallback;
+    const updateMappingLabel = row => {
+        row.querySelector('[data-mapping-label]').textContent = moduleLabel(
+            field(row, 'source_code').value, field(row, 'source_title').value, 'New transferred module');
+    };
     const sync = () => {
-        [...plan.options].forEach(option => {
-            if (!option.value) return;
-            option.hidden = option.disabled = Boolean(track.value && option.dataset.track !== track.value);
-            if (option.disabled) option.selected = false;
-        });
         for (const [index, row] of [...container.children].entries()) {
             for (const input of row.querySelectorAll('[data-field]')) {
                 input.name = `rows[${index}][${input.dataset.field}]`;
@@ -40,6 +39,9 @@
             if (references.length) input.setAttribute('aria-describedby', references.join(' '));
             else input.removeAttribute('aria-describedby');
         }
+        row.querySelectorAll('[data-match-context]').forEach(input => { input.value = ''; });
+        row.open = false;
+        updateMappingLabel(row);
         row.querySelector('[data-suggestion-result]').replaceChildren();
         container.append(row);
         return row;
@@ -60,12 +62,20 @@
         return data;
     }
 
-    track.addEventListener('change', sync);
     plan.addEventListener('change', sync);
+    container.addEventListener('input', event => {
+        const row = event.target.closest('.mapping-row');
+        if (row) updateMappingLabel(row);
+    });
+    form.addEventListener('invalid', event => {
+        const row = event.target.closest('.mapping-row');
+        if (row) row.open = true;
+    }, true);
     document.getElementById('add-mapping-row').addEventListener('click', () => {
         if (container.children.length >= 100) return;
         const row = appendMapping({ credit_kind: 'credit' });
         sync();
+        row.open = true;
         field(row, 'source_code').focus();
     });
     container.addEventListener('click', async event => {
@@ -81,14 +91,15 @@
         const button = event.target.closest('[data-suggest]');
         if (!button) return;
         const result = row.querySelector('[data-suggestion-result]');
-        const payload = {
-            study_plan_id: plan.value, intake_track: track.value,
+        const matchInput = () => ({
+            study_plan_id: plan.value,
             source_code: field(row, 'source_code').value,
-            source_title: field(row, 'source_title').value, source_credits: field(row, 'source_credits').value
-        };
-        const matchesCurrentRow = () => plan.value === payload.study_plan_id && track.value === payload.intake_track
-            && field(row, 'source_code').value === payload.source_code && field(row, 'source_title').value === payload.source_title
-            && field(row, 'source_credits').value === payload.source_credits;
+            source_title: field(row, 'source_title').value,
+            source_credits: field(row, 'source_credits').value,
+            ...Object.fromEntries([...row.querySelectorAll('[data-match-context]')].map(input => [input.dataset.matchContext, input.value.trim()]))
+        });
+        const payload = matchInput();
+        const matchesCurrentRow = () => Object.entries(matchInput()).every(([key, value]) => payload[key] === value);
         result.textContent = 'Finding module matches…';
         button.disabled = true;
         try {
@@ -101,11 +112,24 @@
             heading.textContent = 'Check the syllabus and grading scale before recording a decision.';
             result.replaceChildren(heading);
             const list = document.createElement('ul');
-            for (const precedent of data.precedents || []) {
-                addSuggestion(precedent.module_id, `Reviewed precedent for ${precedent.code} · ${precedent.title}. ${precedent.rationale}`);
+            if (data.missing_source?.length) {
+                const missing = document.createElement('p');
+                missing.textContent = 'Missing source evidence: ' + data.missing_source.join(', ') + '.';
+                result.append(missing);
             }
             for (const match of data.suggestions || []) {
-                addSuggestion(match.module_id, `${match.code} · ${match.title}. ${match.title_similarity}% shared-title similarity. Credits ${match.credit_match ? 'match' : 'differ'}.`);
+                const evidence = [`${match.code} · ${match.title}`, `Receiving credits: ${match.credits} (${match.credit_match ? 'match' : 'differ'})`];
+                if (match.precedent) evidence.push('An approved precedent matches this source module.');
+                if (match.title_similarity) evidence.push(`Shared title words: ${match.title_similarity}%`);
+                for (const [key, label] of [['outline_match', 'Outline'], ['outcome_match', 'Learning outcomes']]) {
+                    if (match[key]?.percent !== null && match[key]?.percent !== undefined) {
+                        const terms = match[key].terms.join(', ');
+                        evidence.push(`${label}: ${match[key].percent}% shared terms${terms ? ' (' + terms + ')' : ''}`);
+                    }
+                }
+                if (match.source_reference) evidence.push('Receiving syllabus: ' + match.source_reference);
+                if (match.missing?.length) evidence.push('Check missing evidence: ' + match.missing.join(', '));
+                addSuggestion(match.module_id, evidence.join(' · '));
             }
             if (list.children.length) result.append(list);
             else heading.textContent = 'No matches were found. Review the curriculum manually.';
@@ -128,6 +152,16 @@
                     target.focus();
                 });
                 item.append(text, choose);
+                const candidate = data.suggestions?.find(match => match.module_id === moduleId);
+                if (candidate?.source_reference && data.template_url) {
+                    const evidenceLink = document.createElement('a');
+                    evidenceLink.className = 'wf-button';
+                    evidenceLink.textContent = 'Open receiving module evidence';
+                    evidenceLink.href = data.template_url + '?evidence=' + encodeURIComponent(moduleId) + '#module-evidence-' + encodeURIComponent(moduleId);
+                    evidenceLink.target = '_blank';
+                    evidenceLink.rel = 'noopener';
+                    item.append(' ', evidenceLink);
+                }
                 list.append(item);
             }
         } catch (error) {
@@ -175,20 +209,31 @@
 
     function candidate(values, index) {
         const item = document.createElement('li');
+        const details = document.createElement('details');
+        details.className = 'module-pill';
+        const summary = document.createElement('summary');
+        const updateLabel = (code, title) => {
+            summary.textContent = moduleLabel(code, title, `Transcript row ${index + 1}`);
+        };
+        updateLabel(values.source_code ?? '', values.source_title ?? '');
+        const content = document.createElement('div');
+        content.className = 'module-pill-content';
+        details.append(summary, content);
+        item.append(details);
         const label = document.createElement('label');
         label.className = 'wf-check';
         const checkbox = document.createElement('input');
         checkbox.type = 'checkbox';
         checkbox.dataset.selectRow = '';
         label.append(checkbox, ` Include row ${index + 1} · ${values.source_code}`);
-        item.append(label);
+        content.append(label);
         const issues = [...values.missing];
         if (values.repeated) issues.push('Repeated module code · confirm the correct attempt');
         if (issues.length) {
             const warning = document.createElement('p');
             warning.className = 'wf-meta form-error';
             warning.textContent = 'Check: ' + issues.join(' · ');
-            item.append(warning);
+            content.append(warning);
         }
         const fields = document.createElement('div');
         fields.className = 'transcript-fields';
@@ -202,7 +247,11 @@
             fieldLabel.append(caption, input);
             fields.append(fieldLabel);
         }
-        item.append(fields);
+        content.append(fields);
+        details.addEventListener('input', () => {
+            updateLabel(fields.querySelector('[data-transcript-value="source_code"]').value,
+                fields.querySelector('[data-transcript-value="source_title"]').value);
+        });
         return item;
     }
 
@@ -262,7 +311,7 @@
         results.hidden = !rows.children.length;
         updateAdd();
         status.textContent = `${inserted.length} modules added for review. Choose a target module and enter the grading scale and decision for each one.`;
-        field(inserted[0], 'source_code').focus();
+        inserted[0].querySelector('summary').focus();
     });
     updateDocument();
 })();

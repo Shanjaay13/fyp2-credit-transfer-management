@@ -9,11 +9,15 @@
         : collect(['default', 'personal', 'changes'])->mapWithKeys(fn ($view) => [$view => route('portal.reports.student', [$student, 'plan' => $view])])->all();
 @endphp
 <div class="workflow role-workspace">
-<header class="wf-heading"><div><h1>{{ match ($mode) { 'personal' => $studentView ? 'My Personalised Study Plan' : 'Individual study plan', 'changes' => 'Study plan changes', default => 'Default Intake Study Plan' } }}</h1>
+<header class="wf-heading"><div>
+@if($mode === 'changes')
+    @include('roles.plan-type-badge', ['planType' => 'changes'])
+@endif
+<h1>{{ match ($mode) { 'personal' => $studentView ? 'My Personalised Study Plan' : 'Individual study plan', 'changes' => 'Study plan changes', default => 'Default Intake Study Plan' } }}</h1>
 <p>{{ $student->name }} · {{ $student->program_code }} · {{ $student->intake_semester }} · {{ $student->intake_type }}</p></div></header>
 @if($canCompare)
 <nav aria-label="Study plan views" class="study-plan-views">
-    @foreach(['default' => 'Default intake plan', 'personal' => 'Personalised plan', 'changes' => 'Changes only'] as $key => $label)
+    @foreach(['default' => 'Default intake plan', 'personal' => 'Personalised plan', 'changes' => 'Compare plans'] as $key => $label)
         <a href="{{ $links[$key] }}" @if($mode === $key) aria-current="page" @endif>{{ $label }}</a>
     @endforeach
 </nav>
@@ -27,20 +31,19 @@
 @php
     $version = $summary['personal'];
 @endphp
-<p>Published {{ $version->published_at->format('d M Y') }} · Version {{ $version->version }}</p>
+<p>Published {{ $version->published_at->format('d M Y') }}</p>
 <p>Expected completion {{ $version->proposal['finish'] ?? 'Unresolved' }} @if(!empty($version->proposal['provisional'])) · <span class="conditional-label">Provisional</span>@endif</p>
-@if(str_contains($summary['status'], 'review needed'))<p class="prerequisite-warning">This published plan needs a review because its assessment, results or offerings changed.</p>@endif
-@include('roles.term-matrix', ['matrixProposal' => $version->proposal, 'matrixName' => $student->name])
+@include('roles.plan-last-term', ['termProposal' => $version->proposal])
+@include('roles.plan-review-issues', ['issues' => $reviewIssues, 'issueHeading' => 'This published plan needs a review'])
+@include('roles.term-matrix', ['matrixProposal' => $version->proposal, 'matrixName' => $student->name, 'matrixPlanType' => 'personal'])
 @else<p>Your individual study plan has not been published yet.</p>@endif
 </section>
 @elseif($mode === 'changes')
 <section class="wf-panel">
     <h2>Changes from the default intake plan</h2>
     @if($summary['personal'])
-        <p class="wf-meta">Published personalised plan · Version {{ $summary['personal']->version }}</p>
-        @if(str_contains($summary['status'], 'review needed'))
-            <p class="prerequisite-warning">This published plan needs review. The comparison reflects the saved version.</p>
-        @endif
+        <p class="wf-meta">Published personalised plan</p>
+        @include('roles.plan-review-issues', ['issues' => $reviewIssues, 'issueHeading' => 'This published plan needs a review'])
         @include('roles.plan-changes')
     @else
         <p>Changes will appear when your personalised plan is published.</p>
@@ -60,6 +63,7 @@
         @include('roles.term-matrix', [
             'matrixYears' => \App\Support\StudyPlanMatrix::standardYears($defaultRows),
             'matrixName' => $student->name,
+            'matrixPlanType' => 'default',
         ])
     @else
         <p>A default template has not been assigned for this programme and intake.</p>
@@ -74,9 +78,9 @@
 <span class="prerequisite-warning">Not yet passed or transferred · {{ implode(', ', $row['unmet']) }}</span>@else{{ implode(', ', $row['prerequisites']) ?: 'None' }}@endif</td></tr>
 @endforeach</tbody></table></div></section>
 @endif
-@if(!auth()->user()->isStudent() && $summary['case'] && (auth()->user()->isDean() || $summary['case']->assigned_pic_id === auth()->id()))
+@if(!auth()->user()->isStudent() && $summary['case']?->student_type === 'Credit Transfer' && (auth()->user()->isDean() || $summary['case']->assigned_pic_id === auth()->id()))
 <section class="wf-panel"><h2>Academic planning</h2><a href="{{ route('personal-plans.index', $summary['case']) }}" class="wf-button">Open planning workspace</a>
-@foreach($history as $version)<p>Version {{ $version->version }} · {{ $version->published_at->format('d M Y') }} · <a href="{{ route('personal-plans.export', [$summary['case'],$version,'format'=>'print']) }}">View published version</a></p>@endforeach</section>
+</section>
 @endif
 </div>
 @endsection

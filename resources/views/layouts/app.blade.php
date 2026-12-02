@@ -11,7 +11,7 @@
     <meta name="author" content="Shanjaay Sivaniswaran">
     
     <!-- Text uses the device’s system fonts; interface icons have accessible text labels. -->
-    <link rel="preload" href="{{ asset('css/academic-design.css') }}?v=20261129a" as="style">
+    <link rel="preload" href="{{ asset('css/academic-design.css') }}?v=20261202a" as="style">
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" media="print" onload="this.media='all'" />
 
     <!-- Custom Vanilla CSS matching Stitch portal -->
@@ -232,7 +232,7 @@
     <!-- MAIN CONTENT CANVAS -->
     <main class="@auth main-canvas @else login-wrapper @endauth" id="main-content" tabindex="-1" role="main">
         <div class="@auth canvas-container @endauth">
-@auth<button type="button" class="portal-back" data-portal-back data-fallback="{{route('dashboard')}}"><span aria-hidden="true">←</span> Back</button>@endauth
+@auth<button type="button" class="portal-back" data-portal-back data-back-scope="{{ auth()->user()->portalRole() }}-{{ hash('sha256', session()->getId()) }}" data-fallback="{{ route(request()->routeIs('pd.dashboard', 'dean.dashboard') ? 'lobby' : 'dashboard') }}"><span aria-hidden="true">←</span> Back</button>@endauth
         @if(session('warning'))
             <div role="alert" style="padding:16px;margin-bottom:20px;border:1px solid #f0ce8a;background:#fffbeb;border-radius:8px;color:#854d0e;">{{ session('warning') }}</div>
         @endif
@@ -705,11 +705,11 @@
 <script src="{{ asset('js/portal.js') }}?v=20261028d" defer></script>
 <script type="application/json" id="portal-form-feedback">{!! json_encode(['old'=>collect(session()->getOldInput())->reject(fn($value,$key)=>preg_match('/password|token|secret|credential|mfa|recovery|^code$/i',$key))->all(),'errors'=>$errors->getMessages()],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) !!}</script>
 <script src="{{ asset('js/usability.js') }}?v=20261128b" defer></script>
-<link rel="stylesheet" href="{{ asset('css/academic-design.css') }}?v=20261129a">
+<link rel="stylesheet" href="{{ asset('css/academic-design.css') }}?v=20261202a">
 <script src="{{asset('js/portal-hints.js')}}?v=20261125h" defer></script>
 @auth<script type="application/json" id="fictional-value-map">{!! json_encode(\App\Services\FictionalPresentation::map(),JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) !!}</script>@endauth
-<script src="{{asset('js/portal-navigation.js')}}?v=20261125h" defer></script>
+<script src="{{asset('js/portal-navigation.js')}}?v=20261202" defer></script>
 <script src="{{asset('js/clean-tables.js')}}?v=20261125h" defer></script>
-<link rel="stylesheet" href="{{asset('css/exemption-sheet.css')}}?v=20261128c"><script src="{{asset('js/worksheet-window.js')}}?v=20261125i" defer></script>
+<link rel="stylesheet" href="{{asset('css/exemption-sheet.css')}}?v=20261202b"><script src="{{asset('js/worksheet-window.js')}}?v=20261125i" defer></script>
 </body>
 </html>

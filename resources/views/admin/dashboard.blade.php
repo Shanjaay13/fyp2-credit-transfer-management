@@ -1631,7 +1631,7 @@ body {
                     <div class="admin-micro-label" style="margin-bottom: 8px;">Standardized Ingestion Form</div>
                     <form action="{{ route('admin.import-credit-transfer') }}" method="POST" enctype="multipart/form-data">
                         @csrf
-                        <div style="display: grid; grid-template-columns: 2fr 1fr; gap: 1rem; margin-bottom: 1.5rem;">
+                        <div class="form-field-stack" style="margin-bottom: 1.5rem;">
                             <div class="dropzone-box" onclick="document.getElementById('ct-file-input').click()">
                                 <div class="icon-tile tile-violet" style="width: 44px; height: 44px; margin-bottom: 0.75rem;">
                                     <svg class="i i-lg"><use href="#i-swap"/></svg>
@@ -1741,7 +1741,7 @@ body {
             <div class="ds-card-body">
                 <form action="{{ route('admin.add-module-to-course', $studyPlans->first()?->id ?? 1) }}" method="POST" id="form-add-mod-to-course">
                     @csrf
-                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; margin-bottom: 1.25rem;">
+                    <div class="form-field-stack" style="margin-bottom: 1.25rem;">
                         <div>
                             <label class="admin-micro-label" style="display: block; margin-bottom: 6px;">Target Course / Study Plan</label>
                             <select name="study_plan_id" class="form-control" style="width: 100%; height: 38px; border-radius: 8px; border: 1px solid var(--border-strong); padding: 0 10px; font-size: 13px;" onchange="document.getElementById('form-add-mod-to-course').action = '/admin/course/' + this.value + '/add-module'">
@@ -2207,7 +2207,7 @@ body {
         <form id="edit-student-form" action="" method="POST" enctype="multipart/form-data" style="padding: 20px;">
             @csrf
             <div style="display: flex; flex-direction: column; gap: 12px;">
-                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                <div class="form-field-stack" style="gap: 10px;">
                     <div>
                         <label class="admin-micro-label" style="display: block; margin-bottom: 4px;">Student ID / Matric</label>
                         <input type="text" id="edit-st-id" readonly style="width: 100%; height: 34px; border-radius: 7px; border: 1px solid var(--border); background: var(--bg-surface); padding: 0 10px; font-size: 12.5px; font-weight: 600; color: var(--ink-700);">
@@ -2221,7 +2221,7 @@ body {
                     <label class="admin-micro-label" style="display: block; margin-bottom: 4px;">Student Name</label>
                     <input type="text" name="name" id="edit-st-name" required style="width: 100%; height: 34px; border-radius: 7px; border: 1px solid var(--border-strong); padding: 0 10px; font-size: 12.5px;">
                 </div>
-                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                <div class="form-field-stack" style="gap: 10px;">
                     <div>
                         <label class="admin-micro-label" style="display: block; margin-bottom: 4px;">Programme</label>
                         <select name="program_code" id="edit-st-prog" style="width: 100%; height: 34px; border-radius: 7px; border: 1px solid var(--border-strong); padding: 0 8px; font-size: 12.5px;">
@@ -2238,7 +2238,7 @@ body {
                         </select>
                     </div>
                 </div>
-                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                <div class="form-field-stack" style="gap: 10px;">
                     <div>
                         <label class="admin-micro-label" style="display: block; margin-bottom: 4px;">Intake Semester</label>
                         <input type="text" name="intake_semester" id="edit-st-intake-sem" placeholder="e.g. Jan-25" style="width: 100%; height: 34px; border-radius: 7px; border: 1px solid var(--border-strong); padding: 0 10px; font-size: 12.5px;">
@@ -2254,7 +2254,7 @@ body {
                         </select>
                     </div>
                 </div>
-                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                <div class="form-field-stack" style="gap: 10px;">
                     <div>
                         <label class="admin-micro-label" style="display: block; margin-bottom: 4px;">Assigned CT PIC</label>
                         <select name="assigned_pic_id" id="edit-st-pic" style="width: 100%; height: 34px; border-radius: 7px; border: 1px solid var(--border-strong); padding: 0 8px; font-size: 12.5px;">

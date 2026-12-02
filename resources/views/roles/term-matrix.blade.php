@@ -7,7 +7,12 @@
 @else
 <div class="wf-scroll" tabindex="0" role="region" aria-label="Study plan by year and semester">
     <table class="plan-matrix">
-        <caption>{{ $matrixName }}</caption>
+        <caption class="study-plan-matrix-caption">
+            @isset($matrixPlanType)
+                @include('roles.plan-type-badge', ['planType' => $matrixPlanType])
+            @endisset
+            <span class="study-plan-matrix-name">{{ $matrixName }}</span>
+        </caption>
         @foreach($years as $year => $semesters)
             <tbody>
                 <tr>

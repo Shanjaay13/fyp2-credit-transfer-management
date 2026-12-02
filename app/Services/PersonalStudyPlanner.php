@@ -122,8 +122,8 @@ class PersonalStudyPlanner
                         $candidate = $state;
                         foreach ($set['codes'] as $code) {
                             $candidate['done'][$code] = true;
-                            $offeringTracks = array_keys($codes[$code]);
-                            $candidate['allocations'][] = ['term' => $term, 'code' => $code, 'name' => $modules[$code]['name'], 'credits' => $modules[$code]['credits'], 'prerequisites' => $modules[$code]['prerequisites'], 'offering_tracks' => $offeringTracks, 'offering_track' => in_array($track['key'], $offeringTracks) ? $track['key'] : $offeringTracks[0], 'reason' => 'Offered in '.$term.' with Intake '.implode('/', $offeringTracks).'; prerequisites satisfied before this semester; within the '.$cap.'-credit limit.'];
+                            $offeringTracks = array_map('strval', array_keys($codes[$code]));
+                            $candidate['allocations'][] = ['term' => $term, 'code' => $code, 'name' => $modules[$code]['name'], 'credits' => $modules[$code]['credits'], 'prerequisites' => $modules[$code]['prerequisites'], 'offering_tracks' => $offeringTracks, 'offering_track' => in_array($track['key'], $offeringTracks, true) ? $track['key'] : $offeringTracks[0], 'reason' => 'Offered in '.$term.' on a confirmed teaching track; prerequisites satisfied before this semester; within the '.$cap.'-credit limit.'];
                         }
                         if ($set['codes']) {
                             $candidate['finish'] = $term;
@@ -135,8 +135,7 @@ class PersonalStudyPlanner
                         if (isset($snapshot['portal_version'])) {
                             $loads = collect($candidate['allocations'])->groupBy('term')->map(fn ($rows) => $rows->sum('credits'));
                             $signature .= '|'.$loads->map(fn ($credits, $term) => $term.'='.$credits)->join(',');
-                            $candidate['peak_load'] = $loads->max() ?? 0;
-                            $candidate['load_score'] = $loads->sum(fn ($credits) => $credits ** 2);
+                                    $candidate['load_score'] = $loads->sum(fn ($credits) => $credits ** 2);
                         }
                         if (! isset($next[$signature]) || strcmp($candidate['finish'] ?? '', $next[$signature]['finish'] ?? '') < 0) {
                             $next[$signature] = $candidate;
@@ -148,16 +147,11 @@ class PersonalStudyPlanner
                 abort_unless($states, 422, 'The locked placements cannot be reached within the calendar, credit limit and prerequisites.');
             }
             $best = $states[0];
-            $balanced = null;
-            $lighter = null;
             if (isset($snapshot['portal_version'])) {
-                $earliest = array_values(array_filter($states, fn ($option) => count($option['done']) === count($best['done']) && $option['finish'] === $best['finish']));
-                usort($earliest, fn ($a, $b) => ($a['load_score'] ?? 0) <=> ($b['load_score'] ?? 0));
-                $balanced = $earliest[0];
-                $later = array_values(array_filter($states, fn ($option) => count($option['done']) === count($best['done'])
-                    && $option['finish'] > $best['finish'] && ($option['peak_load'] ?? 0) < ($balanced['peak_load'] ?? 0)));
-                usort($later, fn ($a, $b) => $a['peak_load'] <=> $b['peak_load'] ?: strcmp($a['finish'], $b['finish']));
-                $lighter = $later[0] ?? null;
+                $shortlist = array_values(array_filter($states, fn ($option) =>
+                    count($option['done']) === count($best['done']) && $option['finish'] === $best['finish']));
+                usort($shortlist, fn ($a, $b) => ($a['load_score'] ?? 0) <=> ($b['load_score'] ?? 0));
+                $best = $shortlist[0];
             }
             $missing = array_diff_key($required, $best['done']);
             $unallocated = [];
@@ -169,16 +163,10 @@ class PersonalStudyPlanner
         }
         usort($results, fn ($a, $b) => count($a['unallocated']) <=> count($b['unallocated']) ?: strcmp($a['finish'] ?? '', $b['finish'] ?? '') ?: strcmp($a['track'], $b['track']));
         $result = $results[0];
-        if (isset($snapshot['portal_version'])) {
-            $result['routes'] = ['Earliest feasible route' => $result['allocations']];
-            if ($balanced !== null && $balanced['allocations'] !== $result['allocations']) {
-                $result['routes']['Balanced workload'] = $balanced['allocations'];
-            }
-            if ($lighter !== null) {
-                $result['routes']['Lighter workload · later completion'] = $lighter['allocations'];
-            }
+        if (! isset($snapshot['portal_version'])) {
+            $result['alternatives'] = array_map(fn ($r) => ['track' => $r['track'], 'finish' => $r['finish'],
+                'unallocated' => count($r['unallocated'])], $results);
         }
-        $result['alternatives'] = array_map(fn ($r) => ['track' => $r['track'], 'finish' => $r['finish'], 'unallocated' => count($r['unallocated'])], $results);
         $result['method'] = 'constraint_beam_search_v1';
         $result['start'] = $start;
         $result['max_credits'] = $cap;
@@ -216,13 +204,14 @@ class PersonalStudyPlanner
     {
         $tracks = array_values(array_filter($snapshot['confirmed']['tracks'], fn ($t) => $t['program_code'] === $snapshot['programme']));
         $base = collect($tracks)->firstWhere('key', $proposal['track']);
-        abort_unless($base, 422, 'The selected curriculum track no longer exists.');
+        abort_unless($base && (!isset($snapshot['base_plan_id']) || $base['study_plan_id'] === $snapshot['base_plan_id']),
+            422, 'The proposal must use the student’s default intake requirements.');
         $modules = array_column($base['modules'], null, 'code');
         $offered = [];
         foreach ($tracks as $t) {
             foreach ($t['modules'] as $m) {
                 foreach ($m['offerings'] as $d) {
-                    $offered[$d][$m['code']] = true;
+                    $offered[$d][$m['code']][$t['key']] = true;
                 }
             }
         }
@@ -244,6 +233,10 @@ class PersonalStudyPlanner
             $term = $row['term'];
             $m = $modules[$code] ?? null;
             abort_unless($m && ! isset($done[$code]) && $term >= $proposal['start'] && isset($offered[$term][$code]) && abs($row['credits'] - $m['credits']) < .001, 422, 'The proposal contains an invalid, repeated or unavailable module.');
+            if (isset($snapshot['portal_version'])) {
+                abort_unless(isset($offered[$term][$code][$row['offering_track'] ?? '']), 422,
+                    $code.' has no confirmed offering in '.$term.' on the selected teaching track.');
+            }
             foreach ($m['prerequisites'] as $pre) {
                 abort_unless(isset($done[$pre]) && (in_array($pre, $fulfilled) || (! in_array($pre, $proposal['exempted']) && $done[$pre] < $term)), 422, $code.' requires '.$pre.' in an earlier term or an eligible completed result.');
             }

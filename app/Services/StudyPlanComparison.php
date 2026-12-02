@@ -8,10 +8,18 @@ use Carbon\CarbonImmutable;
 
 class StudyPlanComparison
 {
-    public function for(StudyPlan $default, ?string $admission, PersonalStudyPlan $version): array
+    public function for(?StudyPlan $default, ?string $admission, PersonalStudyPlan $version): ?array
     {
+        $baseId = $version->inputs['base_plan_id'] ?? null;
+        if ($baseId && ! $default) {
+            $default = StudyPlan::withTrashed()->find($baseId);
+        }
+        if (! $default) {
+            return null;
+        }
+
         $proposal = $version->proposal;
-        $standard = $default->modules->keyBy('module_code');
+        $standard = $default->modules->sortBy([['pivot.semester_no', 'asc'], ['module_code', 'asc']])->keyBy('module_code');
         $scheduled = collect($proposal['allocations'] ?? [])->keyBy('code');
         $unallocated = collect($proposal['unallocated'] ?? [])->keyBy('code');
         $snapshotOfferings = collect($version->inputs['confirmed']['tracks'] ?? [])->flatMap(fn ($track) =>
@@ -35,7 +43,7 @@ class StudyPlanComparison
             $baseTrack = isset($version->inputs['portal_version']) ? (string) $default->id : ($default->intakeKey() ?? $proposal['track'] ?? null);
             $actualTracks = $snapshotOfferings->get($code, collect())
                 ->filter(fn ($offering) => $placement && in_array($placement['term'], $offering['terms'], true))->pluck('track');
-            $newTrack = $actualTracks->contains($baseTrack) ? $baseTrack : ($actualTracks->first() ?? $placement['offering_track'] ?? null);
+            $newTrack = $placement['offering_track'] ?? ($actualTracks->contains($baseTrack) ? $baseTrack : $actualTracks->first());
             $differentTrack = $newTrack !== null && (string) $newTrack !== (string) $baseTrack;
             $offering = $tracks->get($newTrack);
             $credit = $transfer->get($code, collect())->sum('credits');
@@ -52,23 +60,30 @@ class StudyPlanComparison
                 ! $module && $placement ? 'Added to the plan' : null,
                 $module && ! $placement && ! $exempted && ! $completed && ! $unallocated->has($code) ? 'Missing from saved plan' : null,
             ]);
-            if (! $reasons) {
-                continue;
-            }
-
             $changes[] = [
                 'code' => $code, 'name' => $module?->module_name ?? $placement['name'] ?? $unallocated->get($code)['name'] ?? $code,
                 'reasons' => $reasons, 'semester' => $semester, 'default_terms' => $defaultTerms,
                 'estimated_term' => $estimatedTerm,
-                'moved' => $moved,
+                'moved' => $moved, 'in_default' => $module !== null,
+                'credits' => $module?->credit_hours ?? $placement['credits'] ?? null,
+                'status' => $exempted ? 'Exempted' : ($completed ? 'Already completed' : ($unallocated->has($code) ? 'Unallocated' : 'Not scheduled')),
+                'offering_confirmed' => $placement && ! empty($newTrack) && $actualTracks->contains($newTrack)
+                    && empty($placement['projected']) && ! in_array($placement['term'], $version->inputs['projected'][$code] ?? [], true),
+                'projected' => $placement && ($placement['projected'] ?? false),
                 'term' => $placement['term'] ?? null, 'credit' => $credit,
-                'offering' => $differentTrack ? ($offering
-                    ? implode(' · ', array_filter([$offering->program_code, $offering->track, $offering->admission_intake]))
+                'offering' => $newTrack !== null ? ($offering
+                    ? implode(' · ', array_filter([$offering->program_code, $this->intakeLabel($offering), $offering->admission_intake]))
                     : (ctype_digit((string) $newTrack) ? 'Another intake template' : $newTrack)) : null,
                 'note' => $unallocated->get($code)['reason'] ?? null,
             ];
         }
 
-        return $changes;
+        return ['intake' => $this->intakeLabel($default) ?: 'Default intake',
+            'admission' => $admission, 'rows' => $changes];
+    }
+
+    private function intakeLabel(StudyPlan $plan): string
+    {
+        return trim(preg_replace('/\s*·\s*import\s+#?\d+$/iu', '', (string) $plan->track));
     }
 }

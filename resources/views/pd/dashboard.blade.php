@@ -988,16 +988,6 @@ body {
     box-sizing: border-box;
 }
 
-.pd-form-2col {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 1rem;
-    margin-bottom: 1.25rem;
-    width: 100%;
-    min-width: 0;
-    box-sizing: border-box;
-}
-
 /* Responsive Rules & Dynamic Scaling with Sidebar States */
 @media (max-width: 1380px) {
     body:not(.sidebar-collapsed) .pd-dynamic-split-grid {
@@ -1031,9 +1021,6 @@ body {
         grid-template-columns: 1fr !important;
     }
     .stat-grid-4 {
-        grid-template-columns: 1fr !important;
-    }
-    .pd-form-2col {
         grid-template-columns: 1fr !important;
     }
 }
@@ -2658,8 +2645,8 @@ body {
                             </select>
                         </div>
 
-                        <!-- Target Program Code & Year in 2 Columns -->
-                        <div class="pd-form-2col">
+                        <!-- Target programme and academic year -->
+                        <div class="form-field-stack" style="margin-bottom: 1.25rem;">
                             <div>
                                 <label for="target-program-code" style="display: block; font-size: 12.5px; font-weight: 700; color: var(--ink-900); margin-bottom: 0.4rem;">
                                     Target Programme Code <span style="color: var(--red-700);">*</span>
@@ -3958,7 +3945,7 @@ body {
         <form action="{{ route('pd.store-study-plan') }}" method="POST" style="padding: 20px;">
             @csrf
             <div style="display: flex; flex-direction: column; gap: 12px;">
-                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                <div class="form-field-stack" style="gap: 10px;">
                     <div>
                         <label class="admin-micro-label" style="display: block; margin-bottom: 4px;">Programme Code</label>
                         <select name="program_code" required style="width: 100%; height: 36px; border-radius: 7px; border: 1px solid var(--border-strong); padding: 0 8px; font-size: 13px;">
@@ -3994,7 +3981,7 @@ body {
             @csrf
             @method('PUT')
             <div style="display: flex; flex-direction: column; gap: 12px;">
-                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                <div class="form-field-stack" style="gap: 10px;">
                     <div>
                         <label class="admin-micro-label" style="display: block; margin-bottom: 4px;">Programme Code</label>
                         <select name="program_code" id="edit-plan-prog" required style="width: 100%; height: 36px; border-radius: 7px; border: 1px solid var(--border-strong); padding: 0 8px; font-size: 13px;">

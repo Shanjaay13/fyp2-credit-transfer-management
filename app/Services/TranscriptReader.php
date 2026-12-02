@@ -13,14 +13,26 @@ class TranscriptReader
         'source_grade' => ['grade', 'original grade', 'final grade', 'letter grade', 'result', 'mark', 'marks'],
     ];
 
-    public function read(string $path): array
+    public function read(string $path, string $extension = 'pdf', ?string $expectedApplicant = null): array
     {
-        $sheet = app(CurriculumWorkbookReader::class)->read($path, 'pdf')[0];
+        $sheet = app(CurriculumWorkbookReader::class)->read($path, $extension)[0];
         $headings = [];
         $columns = 0;
         $rows = [];
         $skipped = 0;
-        $lines = $sheet['rows'];
+        $lines = array_values($sheet['rows']);
+        $scale = null;
+        $normalise = fn ($name) => mb_convert_case(trim(preg_replace('/\s+/u', ' ', $name)), MB_CASE_FOLD);
+        foreach ($lines as $line) {
+            $text = implode(' ', $line);
+            if ($expectedApplicant !== null && preg_match('/^(?:applicant(?: name)?|student name)\s*:\s*(.+)$/iu', $text, $match)
+                && $normalise($match[1]) !== $normalise($expectedApplicant)) {
+                throw ValidationException::withMessages(['transcript' => 'The applicant name on the transcript differs from this case.']);
+            }
+            if ($scale === null && preg_match('/(?:grading|grade) scale[^:]{0,32}:\s*(\d(?:\.\d{1,2})?\s*GPA|letter grades|percentage)/i', $text, $match)) {
+                $scale = $match[1];
+            }
+        }
         for ($index = 0; $index < count($lines); $index++) {
             $line = $lines[$index];
             $matched = $this->headings($line);
@@ -72,7 +84,7 @@ class TranscriptReader
         }
         unset($row);
 
-        return ['rows' => $rows, 'skipped' => $skipped];
+        return ['rows' => $rows, 'skipped' => $skipped] + ($scale ? ['scale' => $scale] : []);
     }
 
     private function headings(array $line): array

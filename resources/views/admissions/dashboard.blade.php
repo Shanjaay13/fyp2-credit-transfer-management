@@ -302,7 +302,7 @@
             </div>
 
             <!-- FILTERS -->
-            <form method="GET" action="{{ route('admissions.dashboard') }}" id="admissions-filter-form" style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;" onsubmit="return false;">
+            <form method="GET" action="{{ route('admissions.dashboard') }}" id="admissions-filter-form" class="form-field-stack dashboard-filters" onsubmit="return false;">
                 <div style="position: relative; display: inline-flex; align-items: center;">
                     <span class="material-symbols-outlined" style="position: absolute; left: 8px; font-size: 16px; color: #94a3b8; pointer-events: none;">search</span>
                     <input type="text" id="admissions-search-input" name="search" value="{{ $search }}" placeholder="Search name or ID..." oninput="handleAdmissionsLiveSearch(this.value)" onkeydown="if(event.key === 'Enter') { event.preventDefault(); return false; }" autocomplete="off" style="height: 32px; padding: 0 28px 0 28px; border-radius: 6px; border: 1px solid #cbd5e1; font-size: 12.5px; outline: none; min-width: 190px;">

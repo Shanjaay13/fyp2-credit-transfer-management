@@ -21,12 +21,9 @@ def listening(port):
 def main():
     portal=Path(__file__).resolve().parents[1]
     parser=argparse.ArgumentParser(description=__doc__)
-    companions = portal / 'companions'
-    default_companions = companions if companions.is_dir() else portal.parent
-    parser.add_argument('--study-plan-path',type=Path,default=default_companions/'StudyPlan')
-    parser.add_argument('--plo-path',type=Path,default=default_companions/'PLO')
-    parser.add_argument('--database-dir',type=Path,
-                        default=portal.parent/'plo-database' if companions.is_dir() else portal.parents[1]/'plo-database')
+    parser.add_argument('--study-plan-path',type=Path,default=portal.parent/'StudyPlan')
+    parser.add_argument('--plo-path',type=Path,default=portal.parent/'PLO')
+    parser.add_argument('--database-dir',type=Path,default=portal.parents[1]/'plo-database')
     parser.add_argument('--check',action='store_true',help='Check local service ports without starting processes')
     args=parser.parse_args();env=settings(portal/'.env');plo_env=settings(args.plo_path/'.env')
     portal_port=urlparse(env.get('APP_URL','http://127.0.0.1:8765')).port or 8000

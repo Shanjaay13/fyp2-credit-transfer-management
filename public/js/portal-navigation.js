@@ -1,9 +1,31 @@
 (()=>{
  const button=document.querySelector('[data-portal-back]');
- const key='academic-back-stack';let stack=[];try{stack=JSON.parse(sessionStorage.getItem(key)||'[]');}catch{}
- const here=location.pathname+location.search;
- if(stack.at(-1)!==here){stack.push(here);stack=stack.slice(-30);sessionStorage.setItem(key,JSON.stringify(stack));}
- if(button)button.addEventListener('click',()=>{stack.pop();const prior=stack.pop();sessionStorage.setItem(key,JSON.stringify(stack));location.assign(prior||button.dataset.fallback||'/dashboard');});
+ if (button) {
+   const key = 'academic-back-stack';
+   const scope = button.dataset.backScope;
+   const here = location.pathname + location.search;
+   let pages = [];
+   try {
+     const saved = JSON.parse(sessionStorage.getItem(key) || 'null');
+     if (saved?.scope === scope && Array.isArray(saved.pages)) pages = saved.pages;
+   } catch {}
+   const save = () => {
+     try {
+       sessionStorage.setItem(key, JSON.stringify({scope, pages}));
+     } catch {}
+   };
+   if (pages.at(-1) !== here) {
+     pages.push(here);
+     pages = pages.slice(-30);
+     save();
+   }
+   button.addEventListener('click', () => {
+     pages.pop();
+     const prior = pages.at(-1);
+     save();
+     location.assign(prior || button.dataset.fallback);
+   });
+ }
  const data=document.getElementById('fictional-value-map');if(!data)return;const map=JSON.parse(data.textContent),keys=Object.keys(map);if(!keys.length)return;
  const pattern=new RegExp(keys.map(k=>k.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|'),'g');
  const process=root=>{const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT),nodes=[];while(walker.nextNode())nodes.push(walker.currentNode);

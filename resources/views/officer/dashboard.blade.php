@@ -603,7 +603,7 @@ svg.i-sm {
             </div>
 
             <!-- Filter Bar -->
-            <form method="GET" action="{{ route('officer.dashboard') }}" style="padding: 12px 20px; background: #f8fafc; border-bottom: 1px solid var(--border); display: flex; gap: 12px; flex-wrap: wrap; align-items: center;" onsubmit="return false;">
+            <form method="GET" action="{{ route('officer.dashboard') }}" class="form-field-stack dashboard-filters" style="padding: 12px 20px; background: #f8fafc; border-bottom: 1px solid var(--border);" onsubmit="return false;">
                 <input type="hidden" name="tab" value="students">
                 <input type="text" name="search_student" id="officer-student-search" value="{{ request('search_student') }}" placeholder="Search by name, student ID, email..." oninput="filterOfficerStudentsLive(this.value)" onkeydown="if(event.key === 'Enter') { event.preventDefault(); return false; }" style="height: 34px; padding: 0 12px; border-radius: 6px; border: 1px solid var(--border-strong); font-size: 12.5px; width: 260px;">
                 <select name="prog_filter" style="height: 34px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--border-strong); font-size: 12.5px;">
@@ -1089,7 +1089,7 @@ svg.i-sm {
         <form action="{{ route('officer.register-student') }}" method="POST" enctype="multipart/form-data" style="padding: 20px;">
             @csrf
             <div style="display: flex; flex-direction: column; gap: 12px;">
-                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                <div class="form-field-stack" style="gap: 10px;">
                     <div>
                         <label class="admin-micro-label" style="display: block; margin-bottom: 4px;">Student Name</label>
                         <input type="text" name="name" required placeholder="Full Legal Name" style="width: 100%; height: 34px; border-radius: 7px; border: 1px solid var(--border-strong); padding: 0 10px; font-size: 12.5px;">
@@ -1100,7 +1100,7 @@ svg.i-sm {
                     </div>
                 </div>
 
-                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                <div class="form-field-stack" style="gap: 10px;">
                     <div>
                         <label class="admin-micro-label" style="display: block; margin-bottom: 4px;">Institutional Email</label>
                         <input type="email" name="email" required placeholder="name@student.com" style="width: 100%; height: 34px; border-radius: 7px; border: 1px solid var(--border-strong); padding: 0 10px; font-size: 12.5px;">
@@ -1115,7 +1115,7 @@ svg.i-sm {
                     </div>
                 </div>
 
-                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                <div class="form-field-stack" style="gap: 10px;">
                     <div>
                         <label class="admin-micro-label" style="display: block; margin-bottom: 4px;">Intake Semester</label>
                         <input type="text" name="intake_semester" required placeholder="e.g. Jan-25" style="width: 100%; height: 34px; border-radius: 7px; border: 1px solid var(--border-strong); padding: 0 10px; font-size: 12.5px;">
@@ -1129,7 +1129,7 @@ svg.i-sm {
                     </div>
                 </div>
 
-                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                <div class="form-field-stack" style="gap: 10px;">
                     <div>
                         <label class="admin-micro-label" style="display: block; margin-bottom: 4px;">Student Status / Category</label>
                         <select name="student_type" data-registration-type id="reg-student-type" onchange="toggleRegCtFields(this.value)" style="width: 100%; height: 34px; border-radius: 7px; border: 1px solid var(--border-strong); padding: 0 8px; font-size: 12.5px;">
@@ -1196,7 +1196,7 @@ svg.i-sm {
         <form id="officer-edit-student-form" action="" method="POST" enctype="multipart/form-data" style="padding: 20px;">
             @csrf
             <div style="display: flex; flex-direction: column; gap: 12px;">
-                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                <div class="form-field-stack" style="gap: 10px;">
                     <div>
                         <label class="admin-micro-label" style="display: block; margin-bottom: 4px;">Student ID</label>
                         <input type="text" id="edit-st-matric" readonly style="width: 100%; height: 34px; border-radius: 7px; border: 1px solid var(--border); background: var(--bg-surface); padding: 0 10px; font-size: 12.5px; font-weight: 600;">
@@ -1212,7 +1212,7 @@ svg.i-sm {
                     <input type="text" name="name" id="edit-st-name" required style="width: 100%; height: 34px; border-radius: 7px; border: 1px solid var(--border-strong); padding: 0 10px; font-size: 12.5px;">
                 </div>
 
-                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                <div class="form-field-stack" style="gap: 10px;">
                     <div>
                         <label class="admin-micro-label" style="display: block; margin-bottom: 4px;">Programme</label>
                         <select name="program_code" id="edit-st-prog" style="width: 100%; height: 34px; border-radius: 7px; border: 1px solid var(--border-strong); padding: 0 8px; font-size: 12.5px;">
@@ -1230,7 +1230,7 @@ svg.i-sm {
                     </div>
                 </div>
 
-                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                <div class="form-field-stack" style="gap: 10px;">
                     <div>
                         <label class="admin-micro-label" style="display: block; margin-bottom: 4px;">Intake Semester</label>
                         <input type="text" name="intake_semester" id="edit-st-intake-sem" style="width: 100%; height: 34px; border-radius: 7px; border: 1px solid var(--border-strong); padding: 0 10px; font-size: 12.5px;">
@@ -1247,7 +1247,7 @@ svg.i-sm {
                     </div>
                 </div>
 
-                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                <div class="form-field-stack" style="gap: 10px;">
                     <div>
                         <label class="admin-micro-label" style="display: block; margin-bottom: 4px;">Payment Status</label>
                         <select name="payment_status" id="edit-st-payment" style="width: 100%; height: 34px; border-radius: 7px; border: 1px solid var(--border-strong); padding: 0 8px; font-size: 12.5px;">

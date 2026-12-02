@@ -282,7 +282,7 @@
         </div>
 
         <!-- Filter form -->
-        <form action="{{ route('lecturer.dashboard') }}" method="GET" style="display: flex; gap: 0.75rem; margin-bottom: 1rem; flex-wrap: wrap;" onsubmit="return false;">
+        <form action="{{ route('lecturer.dashboard') }}" method="GET" class="form-field-stack dashboard-filters" style="margin-bottom: 1rem;" onsubmit="return false;">
             <input type="hidden" name="view" value="students">
             <input type="text" name="search" id="lecturer-search-input" class="form-control" placeholder="Search by student name or ID..." value="{{ $search }}" oninput="filterLecturerStudentsLive(this.value)" onkeydown="if(event.key === 'Enter') { event.preventDefault(); return false; }" style="max-width: 280px;">
             <select name="intake_filter" class="form-control" style="max-width: 180px;">

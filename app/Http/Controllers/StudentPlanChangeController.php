@@ -79,9 +79,7 @@ class StudentPlanChangeController extends Controller
     public function inbox(Request $request)
     {
         $actor = $request->user();
-        $changes = StudentPlanChangeRequest::where('reviewer_id', $actor->id)
-            ->whereIn('program_code', AcademicScope::programmes($actor)->select('code'))
-            ->whereHas('student', fn ($query) => $query->where('role_id', 4)->whereColumn('users.program_code', 'student_plan_change_requests.program_code'))
+        $changes = StudentPlanChangeRequest::forReviewer($actor)
             ->with(['student', 'module'])->orderByRaw("CASE WHEN status = 'pending' THEN 0 ELSE 1 END")->latest('id')->paginate(20);
 
         return response()->view('roles.plan-request-inbox', compact('changes'))->header('Cache-Control', 'private, no-store');

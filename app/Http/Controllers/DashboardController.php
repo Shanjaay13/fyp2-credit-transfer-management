@@ -7,7 +7,10 @@ use App\Models\IntakeCohort;
 use App\Models\Module;
 use App\Models\Program;
 use App\Models\StudyPlan;
+use App\Models\StudentPlanChangeRequest;
 use App\Models\User;
+use App\Services\AcademicScope;
+use App\Services\TransferReviewQueue;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 
@@ -38,6 +41,26 @@ class DashboardController extends Controller
         Auth::logout();
 
         return redirect()->route('login')->withErrors(['email' => 'Unauthorized role access.']);
+    }
+
+    public function academic(Request $request, TransferReviewQueue $queue)
+    {
+        $user = $request->user();
+        $isDean = $user->isDean();
+        abort_unless($request->routeIs('dean.dashboard') ? $isDean : $user->isPD(), 403);
+
+        $programmes = AcademicScope::programmes($user)->orderBy('name')->get(['code', 'name']);
+
+        $reviewItems = $queue->planning($user)->whereNotNull('priority');
+        $reviewCount = $reviewItems->count();
+        $reviewItems = $reviewItems->take(5);
+        $requests = StudentPlanChangeRequest::forReviewer($user)->where('status', 'pending');
+        $requestCount = (clone $requests)->count();
+        $reviewRequests = $requests->with(['student', 'module'])->latest('id')->limit(5)->get();
+
+        return response()->view('roles.academic-dashboard', compact('user', 'isDean', 'programmes', 'reviewItems', 'reviewCount',
+            'reviewRequests', 'requestCount') + ['dashboardTitle' => $isDean ? 'Dean dashboard' : 'Programme Director dashboard'])
+            ->header('Cache-Control', 'private, no-store');
     }
 
     public function summary()

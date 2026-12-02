@@ -10,8 +10,12 @@ class StudentPlanProgress
     public function for(User $student): array
     {
         $case = Application::where('user_id', $student->id)->latest('id')->first();
-        $plan = $student->studyPlan;
-        $admissionTerm = $student->intake_semester ? app(IntakeRotation::class)->cohortTerm($student->intake_semester) : null;
+        $rotation = app(IntakeRotation::class);
+        $admissionTerm = $student->intake_semester ? $rotation->cohortTerm($student->intake_semester) : null;
+        $group = \Illuminate\Support\Str::after((string) $student->intake_type, 'Intake ');
+        $plan = $student->intake_semester && $student->program_code && $group
+            ? $rotation->template($student->program_code, $student->intake_semester, $group) : null;
+        $plan ??= $student->studyPlan;
         $published = $case?->publishedPersonalPlan();
         $modules = $plan?->modules()->with('prerequisite')->orderByPivot('semester_no')->get() ?? collect();
         $results = $student->academicRecords()->with('module')->latest('id')->get()->groupBy('module_id');
@@ -63,6 +67,6 @@ class StudentPlanProgress
         return ['case' => $case, 'modules' => $rows, 'default' => $plan, 'personal' => $published,
             'earned' => $earned, 'transferred' => $transferred, 'counted' => $earned + $transferred,
             'remaining' => max(0, $student->requiredCreditTotal() - $earned - $transferred),
-            'status' => $published ? ($stale ? 'Published · review needed' : 'Published') : ($draft ? 'Draft' : 'Unpublished')];
+            'status' => $published ? ($stale ? 'Published · review needed' : 'Published') : ($draft ? 'Draft' : ($student->student_type !== 'Credit Transfer' && $plan ? 'Default intake plan' : 'Unpublished'))];
     }
 }

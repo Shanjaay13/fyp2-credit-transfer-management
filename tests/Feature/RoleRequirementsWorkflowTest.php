@@ -14,6 +14,7 @@ use App\Services\IntakeRotation;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
@@ -105,12 +106,24 @@ class RoleRequirementsWorkflowTest extends TestCase
         $this->get(route('portal.cases.new'))->assertOk();
         $this->get(route('portal.officer.accounts'))->assertOk();
         $this->post(route('portal.cases.store'), ['name' => 'Applicant Example', 'email' => 'applicant@example.test', 'program_code' => 'DIT',
-            'intake' => 'JAN27', 'student_type' => 'Credit Transfer', 'credit_transfer' => UploadedFile::fake()->create('transfer.pdf', 2, 'application/pdf')])
+            'intake' => 'JAN27', 'student_type' => 'Credit Transfer'])
             ->assertSessionHasNoErrors()->assertRedirect();
         $case = Application::where('email', 'applicant@example.test')->firstOrFail();
         $this->assertSame('Intake B', $case->intake_type);
+        $caseUrl = route('portal.cases.show', $case);
+        $this->get($caseUrl)->assertOk()
+            ->assertSee('Required credit transfer form is missing.')
+            ->assertSee('Awaiting officer assignment')
+            ->assertDontSee('Assign and email PIC');
+        $this->from($caseUrl)->post(route('portal.cases.assign', $case), ['pic_id' => $pd->id])
+            ->assertRedirect($caseUrl.'#case-assignment')
+            ->assertSessionHasErrorsIn('assignment', ['pic_id' => 'Upload the credit transfer form before assigning the case.']);
+        $this->assertDatabaseMissing('case_assignments', ['application_id' => $case->id]);
+        $this->from($caseUrl)->post(route('portal.cases.upload', $case), [
+            'kind' => 'credit_transfer', 'document' => UploadedFile::fake()->create('transfer.pdf', 2, 'application/pdf'),
+        ])->assertRedirect($caseUrl)->assertSessionHasNoErrors();
         $this->postJson(route('portal.cases.upload', $case), [
-            'kind' => 'transcript', 'document' => UploadedFile::fake()->createWithContent('transcript.csv', "Code,Grade\nM1,A\n"),
+            'kind' => 'transcript', 'document' => UploadedFile::fake()->createWithContent('transcript.txt', "Code,Grade\nM1,A\n"),
         ])->assertUnprocessable()->assertJsonValidationErrors('document');
         $this->assertFalse($case->documents()->where('kind', 'transcript')->exists());
         $this->get(route('portal.cases.show', $case))->assertOk()
@@ -127,19 +140,32 @@ class RoleRequirementsWorkflowTest extends TestCase
             'application_id' => $case->id,
             'action' => 'Provisional student record created',
         ]);
-        $this->post(route('portal.cases.assign', $case), ['pic_id' => $outsider->id])->assertUnprocessable();
+        $this->postJson(route('portal.cases.assign', $case), ['pic_id' => $outsider->id])
+            ->assertUnprocessable()->assertJsonValidationErrors('pic_id');
         Mail::shouldReceive('raw')->once()->andThrow(new \RuntimeException('SMTP temporary failure'));
         $this->post(route('portal.cases.assign', $case), ['pic_id' => $pd->id])->assertRedirect()->assertSessionHas('error');
         $this->assertDatabaseHas('case_assignments', ['application_id' => $case->id, 'pic_id' => $pd->id, 'email_status' => 'failed']);
+        $this->assertDatabaseHas('system_notifications', [
+            'user_id' => $pd->id, 'actor_id' => $officer->id, 'title' => 'Credit transfer case assigned',
+            'action_url' => route('exemptions.show', $case),
+        ]);
+        $this->get($caseUrl)->assertOk()->assertSee('Awaiting PD assessment');
         Mail::shouldReceive('raw')->once()->andReturnNull();
         $this->post(route('portal.cases.retry', $case))->assertRedirect()->assertSessionHas('success');
+        $this->assertSame(1, DB::table('system_notifications')->where('action_url', route('exemptions.show', $case))->count());
         $this->assertTrue($case->fresh()->handoffIsCurrent());
         $this->assertDatabaseHas('case_assignments', ['application_id' => $case->id, 'pic_id' => $pd->id, 'email_status' => 'sent']);
 
         $this->actingAs($outsider)->get(route('exemptions.show', $case))->assertNotFound();
+        $this->getJson(route('notifications.index'))->assertOk()->assertJsonMissing(['action_url' => route('exemptions.show', $case)]);
         $this->postJson(route('exemptions.extract-transcript', $case), ['document_id' => $case->documents()->first()->id])->assertNotFound();
         $this->actingAs($dean)->get(route('exemptions.show', $case))->assertForbidden();
         $this->actingAs($pd)->get(route('exemptions.show', $case))->assertOk()->assertSee('Academic evidence');
+        $this->getJson(route('notifications.index'))->assertOk()->assertJsonFragment([
+            'title' => 'Credit transfer case assigned',
+            'message' => "Review the credit transfer assessment for case {$case->reference} (DIT).",
+            'action_url' => route('exemptions.show', $case),
+        ]);
         $this->get(route('exemptions.index'))->assertOk()->assertSee('Review academic evidence and start mappings')->assertSee('#assessment-mappings');
         $this->get(route('exemptions.index', ['name' => 'applicant updated', 'programme' => 'DIT', 'level' => 'Diploma',
             'intake' => 'JAN27', 'track' => 'Intake B', 'action' => 'evidence', 'from' => $case->created_at->toDateString(), 'to' => $case->created_at->toDateString()]))
@@ -147,8 +173,23 @@ class RoleRequirementsWorkflowTest extends TestCase
         $this->get(route('exemptions.index', ['action' => 'published']))->assertOk()->assertDontSee($case->reference);
         $this->postJson(route('exemptions.extract-transcript', $case), ['document_id' => $case->documents()->first()->id])->assertNotFound();
         $this->get(route('applications.document', $case->documents()->first()))->assertOk();
+        $module = $template->modules()->where('module_code', 'M1')->firstOrFail();
+        $evidenceUrl = route('portal.templates.mapping-evidence', [$template, $module]);
+        $evidence = ['source_reference' => 'Official DIT handbook, p. 12',
+            'outline' => 'Programming algorithms and debugging', 'learning_outcomes' => 'Evaluate search algorithms and trace program state'];
+        $this->post($evidenceUrl, $evidence)->assertForbidden();
+        $this->actingAs($otherDean)->post($evidenceUrl, $evidence)->assertNotFound();
+        $this->actingAs($dean)->post($evidenceUrl, $evidence)->assertRedirect()->assertSessionHasNoErrors();
+        $suggestUrl = route('exemptions.suggest', $case);
+        $source = ['study_plan_id' => $template->id, 'source_code' => 'OLD1', 'source_title' => 'Competencies',
+            'source_credits' => 3, 'source_outline' => 'Programming algorithms and debugging',
+            'source_outcomes' => 'Evaluate search algorithms and trace program state'];
+        $this->actingAs($pd)->postJson($suggestUrl, $source)->assertOk()
+            ->assertJsonPath('suggestions.0.code', 'M1')->assertJsonPath('suggestions.0.outcome_match.percent', 100)
+            ->assertJsonPath('suggestions.0.source_reference', 'Official DIT handbook, p. 12')
+            ->assertJsonPath('automated_credit_award', false)->assertJsonCount(0, 'missing_source');
         $this->post(route('exemptions.store', $case), ['form_reference' => 'Sample decision', 'study_from' => '2025-01', 'study_to' => '2026-01',
-            'prior_study_status' => 'completed', 'study_plan_id' => $template->id, 'intake_track' => 'B', 'status' => 'reviewed', 'confirmed' => 1,
+            'prior_study_status' => 'completed', 'study_plan_id' => $template->id, 'status' => 'reviewed', 'confirmed' => 1,
             'rows' => [['source_code' => 'OLD1', 'source_title' => 'Previous subject', 'source_credits' => 3, 'source_grade' => 'A',
                 'source_scale' => 'Letter grade', 'module_id' => Module::where('module_code', 'M1')->value('id'),
                 'mapped_grade' => 'EX', 'credit_kind' => 'credit', 'decision' => 'recommend', 'exempted_credits' => 3, 'rationale' => 'Equivalent subject']]])
@@ -161,11 +202,21 @@ class RoleRequirementsWorkflowTest extends TestCase
             ->assertSessionHasErrorsIn('generatePlan', ['start_term' => 'Choose January 2027 or later. This student’s plan cannot start before admission.'])
             ->assertSessionHasInput('max_credits', 6);
         $this->assertSame(0, $case->personalPlans()->count());
-        $this->post(route('personal-plans.generate', $case), ['start_term' => '2027-01', 'max_credits' => 6])->assertRedirect()->assertSessionHasNoErrors();
+        $this->post(route('personal-plans.generate', $case), ['start_term' => '2027-01', 'max_credits' => 6, 'recommend' => 1])->assertRedirect()->assertSessionHasNoErrors();
         $plan = $case->personalPlans()->firstOrFail();
         $this->assertSame('2027-05', $plan->proposal['finish']);
+        $this->assertArrayNotHasKey('routes', $plan->proposal);
+        $insights = route('personal-plans.insights', [$case, $plan, 'mode' => 'explain']);
+        $this->postJson($insights)->assertOk()->assertJsonCount(0, 'routes')
+            ->assertJsonPath('model_used', false)->assertSee('Academic review of this draft is pending.');
+        $this->actingAs($otherDean)->postJson($insights)->assertNotFound();
+        $this->actingAs($pd)->postJson(route('personal-plans.insights', [$case, $plan, 'mode' => 'revision']))->assertForbidden();
+        $this->actingAs($dean)->get(route('dean.dashboard'))->assertOk()
+            ->assertSee('Needs your review')->assertSee('Review personalised plan')->assertSee($case->fresh()->name);
+        $this->assertSame('draft', $plan->status);
+        $this->assertNull($plan->published_at);
         $this->assertSame(['M2'], collect($plan->proposal['allocations'])->firstWhere('code', 'M3')['conditional']);
-        $this->get(route('personal-plans.index', $case))->assertOk()->assertSee('Conditional');
+        $this->get(route('personal-plans.index', $case))->assertOk()->assertSee('Conditional')->assertDontSee('Explain this recommended draft');
         $this->get(route('personal-plans.index', [$case, 'compare' => $plan->id]))->assertOk()
             ->assertSee('Changes from the default intake plan')->assertSee('Exempted')->assertSee('Moved to another term')
             ->assertSeeInOrder(['Moved from · Default intake plan', 'May 2027 (estimated)', 'Moved to · Personalised plan', 'January 2027']);
@@ -180,7 +231,7 @@ class RoleRequirementsWorkflowTest extends TestCase
         $this->actingAs($officer)->get(route('portal.cases.show', $case))->assertOk()
             ->assertSee('A draft exists.')->assertDontSee('name="plan_id"', false);
         $this->actingAs($dean);
-        $reviewUrl = route('personal-plans.review', [$case, 'version' => $plan->version]);
+        $reviewUrl = route('personal-plans.review', $case);
         $this->get($reviewUrl)->assertOk()->assertSee('Dean review')->assertSee('Supporting documents')->assertSee('Return with module note');
         $this->get(route('applications.document', $case->documents()->first()))->assertOk();
         $this->actingAs($otherDean)->get($reviewUrl)->assertNotFound();
@@ -203,7 +254,7 @@ class RoleRequirementsWorkflowTest extends TestCase
         $this->post(route('personal-plans.generate', $case), ['start_term' => '2027-01', 'max_credits' => 9])->assertRedirect();
         $revision = $case->personalPlans()->latest('version')->firstOrFail();
         $this->get(route('personal-plans.index', [$case, 'revision' => $revision->version]))->assertOk()
-            ->assertSee('Changes from version 1 to 2')->assertSee('Credits per term');
+            ->assertDontSee('Compare with earlier version')->assertSee('Compare with default intake plan');
         $this->post($resolve, ['resolution' => 'Confirmed M2 is completed in the term before M3.'])->assertRedirect();
         $this->assertSame($revision->id, $note->fresh()->resolution_plan_id);
         $this->assertNull($case->currentPersonalPlan());
@@ -247,7 +298,18 @@ class RoleRequirementsWorkflowTest extends TestCase
         $this->get(route('applications.document', $case->documents()->first()))->assertForbidden();
         $this->actingAs($pd)->post(route('personal-plans.decide', [$case, $plan]), ['decision' => 'publish'])->assertRedirect();
         $this->assertNotNull($plan->fresh()->published_at);
-        $this->actingAs($student)->get(route('student-personal-plan'))->assertOk()->assertSee('Credit Transferred')->assertSee('2027-05');
+        $this->actingAs($student)->get(route('student-personal-plan'))->assertOk()->assertSee('Credit Transferred')->assertSee('2027-05')
+            ->assertSeeInOrder(['<caption class="study-plan-matrix-caption">', 'study-plan-type-personal', 'study-plan-matrix-name'], false)->assertSee('Modules scheduled for the last teaching term (May 2027)');
+        $this->get(route('student.study-plan'))->assertOk()->assertSeeInOrder(['<caption class="study-plan-matrix-caption">', 'study-plan-type-default', 'study-plan-matrix-name'], false);
+        $result = \App\Models\AcademicRecord::create(['student_id' => $student->id,
+            'module_id' => Module::where('module_code', 'M2')->value('id'), 'grade' => 'B+', 'grade_points' => 3.33,
+            'completion_semester' => 'January 2027', 'is_latest_passing_attempt' => true, 'source_system' => 'plo_database']);
+        $this->get(route('student-personal-plan'))->assertOk()
+            ->assertSee('M2 has a new passing result (B+). Remove it from the remaining schedule.');
+        $this->actingAs($pd)->get($planningUrl)->assertOk()->assertSee('Published plan needs review')
+            ->assertSee('M2 has a new passing result (B+). Remove it from the remaining schedule.');
+        $result->delete();
+        $this->actingAs($student);
         $this->get(route('student-personal-plan', ['plan' => 'changes']))->assertOk()
             ->assertSee('Changes from the default intake plan')->assertSee('Exempted')->assertSee('Moved to another term')
             ->assertDontSee('Published teaching terms');
@@ -262,11 +324,29 @@ class RoleRequirementsWorkflowTest extends TestCase
         $this->assertDatabaseHas('system_notifications', ['user_id' => $pd->id, 'action_url' => route('portal.plan-requests.show', $change)]);
         $this->actingAs($otherDean)->get(route('portal.plan-requests.show', $change))->assertNotFound();
         $this->actingAs($pd)->get(route('portal.plan-requests.index'))->assertOk()->assertSee('Open request #'.$change->id);
+        $this->get(route('pd.dashboard'))->assertOk()->assertSee('Student study plan requests (1)')
+            ->assertSee(route('portal.plan-requests.show', $change), false);
+        $this->actingAs($dean)->get(route('dean.dashboard'))->assertOk()
+            ->assertSee('Student study plan requests (0)')->assertDontSee(route('portal.plan-requests.show', $change), false);
+        $this->actingAs($pd);
         $this->get(route('portal.plan-requests.show', $change))->assertOk()->assertSee($changeData['reason']);
         $this->post(route('portal.plan-requests.decide', $change), ['status' => 'approved', 'decision_note' => 'Use this term in the next reviewed revision.'])
             ->assertRedirect()->assertSessionHasNoErrors();
-        $this->get($planningUrl)->assertOk()->assertSee('Approved student requests');
+        $publishedView = $this->get($planningUrl)->assertOk()->assertSee('Approved student requests')
+            ->assertSee('Final study plan')->assertSee('Manually edit study plan')->assertSee('Semester 3');
+        $this->assertSame(1, substr_count($publishedView->getContent(), 'class="wf-panel review-anchor current-study-plan"'));
+        $versionsBeforeEdit = $case->personalPlans()->count();
+        $this->post(route('personal-plans.edit', [$case, $plan]), [
+            'term' => ['M3' => '2027-05'], 'lock' => ['M3'],
+        ])->assertRedirect()->assertSessionHasNoErrors();
+        $manualRevision = $case->personalPlans()->latest('version')->firstOrFail();
+        $this->assertSame($versionsBeforeEdit + 1, $case->personalPlans()->count());
+        $this->assertSame('2027-05', $manualRevision->proposal['locked']['M3']);
+        $this->assertSame('draft', $manualRevision->status);
         $this->assertSame($plan->id, $case->fresh()->publishedPersonalPlan()->id);
+        $this->get($planningUrl)->assertOk()->assertSee('Current study plan')->assertSee('The student continues to see the published plan');
+        $this->postJson(route('personal-plans.preview', [$case, $plan]), ['lock' => ['M3']])
+            ->assertUnprocessable()->assertJsonPath('message', 'A newer plan is available. Reopen it before editing.');
         $this->actingAs($student)->get(route('student.plan-requests.index'))->assertOk()->assertSee('Approved')->assertSee('Use this term');
         $this->actingAs($dean)->get(route('portal.reports.credits', ['intake' => 'JAN27']))->assertOk()->assertSee('TEST-STUDENT-1');
         $this->get(route('portal.reports.plans', ['format' => 'print']))->assertOk()->assertSee('Database');
@@ -309,6 +389,213 @@ class RoleRequirementsWorkflowTest extends TestCase
 
     }
 
+    public function test_uploads_prepare_one_route_and_approval_publishes_after_activation(): void
+    {
+        $this->seed();
+        Storage::fake('local');
+        $officer = $this->person(5, 'auto-officer');
+        $reviewer = $this->person(2, 'auto-pd', ['staff_position' => 'pd', 'assigned_programmes' => ['AUTO'],
+            'can_publish_academic_data' => true]);
+        $other = $this->person(2, 'other-auto-pd', ['staff_position' => 'pd', 'assigned_programmes' => ['OTHER']]);
+        Program::create(['code' => 'AUTO', 'name' => 'Automated transfer programme', 'is_active' => true,
+            'total_required_credits' => 6])->forceFill(['planning_rules' => ['max_credits' => 6,
+                'allow_projected' => true, 'confirmed_through' => '2026-12']])->save();
+        IntakeCohort::create(['code' => 'AUTO27', 'name' => 'January 2027', 'intake_month' => 'January', 'year' => 2027, 'is_active' => true]);
+        \App\Models\CreditPolicy::create(['program_code' => 'AUTO', 'version' => 1, 'authority_reference' => 'Test policy', 'approved_by' => $reviewer->id,
+            'rules' => ['maximum_percent' => 50, 'residency_credits' => 3, 'passing_grades' => ['A'],
+                'transfer_types' => ['vertical'], 'conversion_factor' => 1]]);
+        $plan = StudyPlan::create(['program_code' => 'AUTO', 'track' => 'Intake A', 'year' => 2027, 'is_active' => true,
+            'publication_status' => 'published', 'admission_intake' => 'AUTO27']);
+        $otherIntake = StudyPlan::create(['program_code' => 'AUTO', 'track' => 'Intake B', 'year' => 2027, 'is_active' => true,
+            'publication_status' => 'published', 'admission_intake' => 'MAY27']);
+        $unpublishedCalendar = StudyPlan::create(['program_code' => 'AUTO', 'track' => 'Intake B', 'year' => 2027, 'is_active' => true,
+            'publication_status' => 'draft', 'admission_intake' => 'AUTO27']);
+        $classification = MqaClassification::create(['name' => 'Auto transfer core', 'min_credits' => 6]);
+        foreach (['AUTO101' => 'Earlier study', 'AUTO102' => 'Remaining study'] as $code => $name) {
+            $module = Module::create(['module_code' => $code, 'module_name' => $name, 'credit_hours' => 3,
+                'classification_id' => $classification->id]);
+            DB::table('study_plan_module')->insert(['study_plan_id' => $plan->id, 'module_id' => $module->id,
+                'semester_no' => 1, 'offered_terms' => json_encode($code === 'AUTO101' ? ['2027-01'] : ['2026-01'])]);
+        }
+        $remaining = Module::where('module_code', 'AUTO102')->firstOrFail();
+        DB::table('study_plan_module')->insert([
+            ['study_plan_id' => $otherIntake->id, 'module_id' => $remaining->id, 'semester_no' => 1, 'offered_terms' => '["2027-05"]'],
+            ['study_plan_id' => $unpublishedCalendar->id, 'module_id' => $remaining->id, 'semester_no' => 1, 'offered_terms' => '["2027-01"]'],
+            ['study_plan_id' => $unpublishedCalendar->id, 'module_id' => Module::where('module_code', 'AUTO101')->value('id'),
+                'semester_no' => 1, 'offered_terms' => '["2027-01"]'],
+        ]);
+        $this->actingAs($officer)->post(route('portal.cases.store'), ['name' => 'Demo Applicant', 'email' => 'auto-case@example.test',
+            'program_code' => 'AUTO', 'intake' => 'AUTO27', 'student_type' => 'Credit Transfer',
+            'source_institution' => 'Example College', 'source_qualification' => 'Diploma',
+        ])->assertRedirect()->assertSessionHasNoErrors();
+        $case = Application::where('email', 'auto-case@example.test')->firstOrFail();
+        $upload = route('portal.cases.upload', $case);
+        $form = "Applicant's Name,,Demo Applicant\nReceiving programme code,,AUTO\nReference Number,,RU/CT/EXAMPLE/AUTO\n"
+            ."Year,,01/2024 to 12/2025\nStatus,,Completed\nGrading scale,,letter grades\n"
+            ."1,Earlier study,AUTO101,3,Earlier study,,,A,3,3,Review against the transcript\n";
+        $this->post($upload, ['kind' => 'credit_transfer', 'document' => UploadedFile::fake()->createWithContent('form.csv', $form)])
+            ->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertFalse($case->personalPlans()->exists());
+        $this->post($upload, ['kind' => 'transcript', 'document' => UploadedFile::fake()->createWithContent('results.csv',
+            "Code,Title,Credits,Grade\nOLD101,Earlier study,3,B\n")])->assertRedirect()->assertSessionHasNoErrors();
+        $this->post($upload, ['kind' => 'syllabus', 'document' => UploadedFile::fake()->create('syllabus.pdf', 2, 'application/pdf')])
+            ->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertSame('blocked', $case->fresh()->automatic_plan_state['status'] ?? null);
+        $this->assertFalse($case->personalPlans()->exists());
+        $this->post($upload, ['kind' => 'transcript', 'document' => UploadedFile::fake()->createWithContent('results.csv',
+            "Code,Title,Credits,Grade\nOLD101,Earlier study,3,A\n")])->assertRedirect()->assertSessionHasNoErrors();
+        $case->refresh();
+        $this->assertSame('ready', $case->automatic_plan_state['status'] ?? null, json_encode($case->automatic_plan_state));
+        $this->assertSame($reviewer->id, $case->assigned_pic_id);
+        $draft = $case->personalPlans()->sole();
+        $this->assertSame('draft', $draft->assessment->status);
+        $this->assertNull($draft->assessment->exemptions_approved_at);
+        $this->assertSame(['AUTO101'], $draft->proposal['exempted']);
+        $this->assertSame(['AUTO102'], array_column($draft->proposal['allocations'], 'code'));
+        $this->assertSame(['2027-05'], array_column($draft->proposal['allocations'], 'term'));
+        $this->assertSame([(string) $otherIntake->id], array_column($draft->proposal['allocations'], 'offering_track'));
+        $this->assertFalse($draft->proposal['provisional']);
+        $this->assertNull($draft->published_at);
+        \App\Jobs\PrepareTransferStudyPlan::dispatchSync($case->id, $officer->id);
+        $this->assertSame(1, $case->personalPlans()->count());
+
+        $decide = route('personal-plans.decide', [$case, $draft]);
+        $approve = ['decision' => 'approve_release', 'confirm_evidence' => 1];
+        $this->actingAs($other)->postJson($decide, $approve)->assertNotFound();
+        $this->actingAs($reviewer)->get(route('exemptions.index'))->assertOk()->assertSee('Review automatically prepared study plan');
+        $waiting = $case->replicate(['automatic_plan_state', 'handoff_fingerprint']);
+        $waiting->forceFill(['reference' => 'AUTO-WAITING', 'name' => 'Waiting for evidence', 'email' => 'auto-waiting@example.test'])->save();
+        $this->get(route('portal.planning'))->assertOk()
+            ->assertSeeInOrder([$case->name, 'Review personalised plan', $waiting->name, 'Waiting for case handoff']);
+        $this->get(route('portal.planning', ['review' => 1]))->assertOk()->assertSee($case->name)->assertDontSee($waiting->name);
+        $this->get(route('pd.dashboard'))->assertOk()->assertSee('Needs your review')
+            ->assertSee($case->name)->assertDontSee($waiting->name);
+        $this->actingAs($other)->get(route('pd.dashboard'))->assertOk()->assertDontSee($case->name);
+        $this->actingAs($reviewer);
+        $this->get(route('personal-plans.index', $case))->assertOk()
+            ->assertSee('Proposed exemptions')->assertSee('Approve for release after registration');
+        $this->get(route('personal-plans.index', [$case, 'compare' => $draft->id]))->assertOk()
+            ->assertSeeInOrder(['Changes from the default intake plan', 'Default intake plan', 'Personalised plan',
+                'Earlier study', 'Exempted', 'Remaining study', 'May 2027', 'Intake B', 'Confirmed offering'])
+            ->assertSee('Different teaching track');
+        $this->postJson(route('personal-plans.preview', [$case, $draft]), ['term' => ['AUTO102' => '2027-01']])
+            ->assertUnprocessable();
+        $staleReview = $draft->reviewFingerprint();
+        $this->post(route('portal.templates.archive', $otherIntake))->assertRedirect()->assertSessionHasNoErrors();
+        $incomplete = $case->personalPlans()->latest('version')->firstOrFail();
+        $this->assertSame(['AUTO102'], array_column($incomplete->proposal['unallocated'], 'code'));
+        $this->postJson(route('personal-plans.decide', [$case, $incomplete]), $approve)->assertUnprocessable();
+        $this->post(route('portal.templates.publish', $unpublishedCalendar))->assertRedirect()->assertSessionHasNoErrors();
+        $draft = $case->personalPlans()->latest('version')->firstOrFail();
+        $this->assertSame(['2027-01'], array_column($draft->proposal['allocations'], 'term'));
+        $this->assertSame([(string) $unpublishedCalendar->id], array_column($draft->proposal['allocations'], 'offering_track'));
+        $this->assertSame([], $draft->proposal['unallocated']);
+        $decide = route('personal-plans.decide', [$case, $draft]);
+        $this->postJson($decide, $approve + ['review_fingerprint' => $staleReview])
+            ->assertUnprocessable()->assertJsonValidationErrors('decision');
+        $this->postJson($decide, ['decision' => 'approve_release'])->assertUnprocessable()->assertJsonValidationErrors('confirm_evidence');
+        $this->post($decide, $approve)->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertTrue($draft->fresh()->publish_on_activation);
+        $this->assertNull($draft->fresh()->published_at);
+        $this->assertSame($reviewer->id, $draft->assessment->fresh()->exemptions_approved_by);
+        $this->assertSame(1, $case->personalPlans()->count());
+        $existingStudent = $this->person(4, 'pre-existing-account', ['email' => $case->email, 'student_id' => 'AUTO-STUDENT',
+            'program_code' => 'AUTO', 'student_type' => 'Credit Transfer']);
+        $this->actingAs($officer)->post(route('portal.cases.activate', $case), [
+            'student_id' => 'AUTO-STUDENT', 'payment_reference' => 'AUTO-PAYMENT',
+            'registered' => 1, 'paid' => 1, 'plan_id' => $draft->id,
+        ])->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertNotNull($draft->fresh()->published_at);
+        $student = $case->fresh()->student;
+        $this->assertSame($existingStudent->id, $student->id);
+        $this->assertSame($existingStudent->password, $student->password);
+        $this->assertSame(1, User::where('student_id', 'AUTO-STUDENT')->count());
+        $this->assertDatabaseHas('system_notifications', ['user_id' => $student->id,
+            'title' => 'Your personalised study plan is ready', 'action_url' => route('student-personal-plan')]);
+        $this->actingAs($student)->get(route('student-personal-plan'))->assertOk()->assertSee('Remaining study');
+        $this->actingAs($reviewer)->post($decide, ['decision' => 'publish'])->assertRedirect();
+        $notifications = DB::table('system_notifications')->where('user_id', $student->id)->where('type', 'study_plan');
+        $this->assertSame(1, $notifications->count());
+
+        $this->post(route('personal-plans.edit', [$case, $draft]), ['lock' => ['AUTO102']])
+            ->assertRedirect()->assertSessionHasNoErrors();
+        $revision = $case->personalPlans()->latest('version')->firstOrFail();
+        $this->assertSame('draft', $revision->status);
+        $this->post(route('personal-plans.decide', [$case, $revision]), ['decision' => 'approve_release'])
+            ->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertSame($revision->id, $case->fresh()->publishedPersonalPlan()->id);
+        $this->assertSame('superseded', $draft->fresh()->status);
+        $this->assertSame(2, $notifications->count());
+        $this->actingAs($student)->get(route('student-personal-plan'))->assertOk()->assertSee('Remaining study');
+        foreach (['Normal', 'Exchange', 'International'] as $category) {
+            $this->person(4, strtolower($category).'-group', ['program_code' => 'AUTO', 'student_type' => $category]);
+        }
+        $report = $this->actingAs($reviewer)->get(route('portal.reports.plans'))->assertOk()
+            ->assertSeeInOrder(['<h2>Normal</h2>', '<h2>Credit Transfer</h2>', '<h2>Exchange Student</h2>', '<h2>International</h2>'], false);
+        $this->assertSame(1, substr_count($report->getContent(), route('portal.reports.student', $student)));
+
+        \App\Models\AcademicRecord::create(['student_id' => $student->id, 'module_id' => $remaining->id,
+            'grade' => 'B+', 'grade_points' => 3.33, 'completion_semester' => 'January 2027',
+            'is_latest_passing_attempt' => true, 'source_system' => 'plo_database']);
+        $planningUrl = route('personal-plans.index', $case);
+        $this->get($planningUrl)->assertOk()->assertSee('AUTO102 has a new passing result (B+)');
+        $this->from($planningUrl)->post(route('personal-plans.generate', $case), ['start_term' => '2027-01'])
+            ->assertRedirect($planningUrl)->assertSessionHasNoErrors();
+        $this->get($planningUrl)->assertOk()->assertSee('This draft uses the latest planning data.')
+            ->assertDontSee('AUTO102 has a new passing result (B+)');
+        $this->assertSame($revision->id, $case->fresh()->publishedPersonalPlan()->id);
+        $this->actingAs($student)->get(route('student-personal-plan'))->assertOk()
+            ->assertSee('AUTO102 has a new passing result (B+)');
+
+    }
+
+    public function test_officer_can_group_cases_and_assign_a_standard_case_with_a_default_plan(): void
+    {
+        $this->seed();
+        config(['portal.mail_capture' => true]);
+        $officer = $this->person(5, 'grouping-officer');
+        $pd = $this->person(2, 'intake-pd', ['staff_position' => 'pd', 'assigned_programmes' => ['DIT']]);
+        $otherPd = $this->person(2, 'unassigned-pd', ['staff_position' => 'pd', 'assigned_programmes' => ['DIT']]);
+        Program::create(['code' => 'DIT', 'name' => 'Diploma in IT', 'is_active' => true]);
+        IntakeCohort::create(['code' => 'JAN27', 'name' => 'January 2027', 'intake_month' => 'January', 'year' => 2027, 'is_active' => true]);
+        $template = StudyPlan::create(['track' => 'Intake A', 'year' => 2027, 'program_code' => 'DIT',
+            'admission_intake' => 'JAN27', 'publication_status' => 'published', 'is_active' => true]);
+        $classification = MqaClassification::create(['name' => 'Intake core', 'min_credits' => 3]);
+        $module = Module::create(['module_code' => 'STD101', 'module_name' => 'Standard intake subject',
+            'credit_hours' => 3, 'classification_id' => $classification->id]);
+        DB::table('study_plan_module')->insert(['study_plan_id' => $template->id, 'module_id' => $module->id, 'semester_no' => 1]);
+        $details = ['program_code' => 'DIT', 'intake' => 'JAN27', 'intake_type' => 'Intake A',
+            'status' => 'submitted', 'created_by' => $officer->id];
+        $standard = Application::create($details + ['reference' => 'CASE-STANDARD', 'name' => 'Standard learner',
+            'email' => 'standard-learner@example.test', 'student_type' => 'Normal']);
+        $transfer = Application::create($details + ['reference' => 'CASE-TRANSFER', 'name' => 'Transfer learner',
+            'email' => 'transfer-learner@example.test', 'student_type' => 'Credit Transfer']);
+
+        $this->actingAs($officer)->get(route('portal.cases', ['group_by' => 'category']))
+            ->assertOk()->assertSee('<h2>Credit Transfer</h2>', false)->assertSee('<h2>Normal</h2>', false);
+        $this->get(route('portal.cases', ['group_by' => 'registration', 'pic' => 'Unassigned',
+            'category' => 'Normal', 'case_status' => 'Registration only', 'registration' => 'Provisional']))
+            ->assertOk()->assertSee('<h2>Provisional</h2>', false)->assertSee('Standard learner')->assertDontSee('Transfer learner');
+        $this->get(route('portal.cases.show', $standard))->assertOk()
+            ->assertSee('View standard intake plan')->assertSee('Assign and email PIC')->assertDontSee('Reviewed study plan version');
+        $planUrl = route('portal.cases.study-plan', $standard);
+        $this->get($planUrl)->assertOk()->assertSee('Standard intake subject');
+
+        Mail::shouldReceive('raw')->once()->withArgs(fn ($body, $configure) => str_contains($body, $planUrl))->andReturnNull();
+        $this->post(route('portal.cases.assign', $standard), ['pic_id' => $pd->id])->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('system_notifications', ['user_id' => $pd->id, 'action_url' => $planUrl, 'type' => 'student_case_assignment']);
+        $this->assertDatabaseHas('case_assignments', ['application_id' => $standard->id, 'pic_id' => $pd->id, 'email_status' => 'sent']);
+        $this->assertSame('submitted', $standard->fresh()->status);
+        $this->get(route('portal.cases', ['group_by' => 'pic']))->assertOk()
+            ->assertSee('<h2>Assigned</h2>', false)->assertSee('<h2>Unassigned</h2>', false);
+        $this->get(route('portal.cases', ['pic' => 'Unassigned']))->assertOk()
+            ->assertSee($transfer->reference)->assertDontSee($standard->reference);
+        $this->actingAs($otherPd)->get($planUrl)->assertNotFound();
+        $this->actingAs($pd)->get($planUrl)->assertOk()->assertSee('Standard intake subject');
+        $this->get(route('exemptions.show', $standard))->assertNotFound();
+        $this->get(route('personal-plans.index', $standard))->assertNotFound();
+    }
+
     public function test_standard_student_plan_request_retains_delivery_failure_and_dean_decision(): void
     {
         $this->seed();
@@ -346,6 +633,72 @@ class RoleRequirementsWorkflowTest extends TestCase
         $this->actingAs($dean)->post(route('portal.plan-requests.decide', $change), ['status' => 'declined', 'decision_note' => 'This module is not offered in the requested term.'])
             ->assertRedirect()->assertSessionHasNoErrors();
         $this->actingAs($student)->get(route('student.plan-requests.index'))->assertOk()->assertSee('Declined');
+    }
+
+    public function test_local_assistant_accepts_only_valid_reordering_and_never_returns_model_text(): void
+    {
+        config(['planning_assistant.enabled' => true]);
+        Http::preventStrayRequests();
+        Http::fake(['http://127.0.0.1:11434/api/chat' => Http::sequence()
+            ->push(['message' => ['content' => '{"order":["notes","summary"]}']])
+            ->push(['message' => ['content' => '{"order":["notes","forged-claim"]}']])
+            ->push(['error' => 'model missing'], 404)]);
+        $assistant = app(\App\Services\LocalPlanningAssistant::class);
+        $categories = ['summary' => 'verified schedule', 'notes' => 'open review notes'];
+        $this->assertSame([['notes', 'summary'], true], $assistant->order('revision', $categories));
+        $this->assertSame([['summary', 'notes'], false], $assistant->order('revision', $categories));
+        $this->assertSame([['summary', 'notes'], false], $assistant->order('revision', $categories));
+        Http::assertSent(fn ($request) => $request->url() === 'http://127.0.0.1:11434/api/chat'
+            && $request['model'] === 'qwen3:8b'
+            && json_decode($request['messages'][1]['content'], true) === ['task' => 'revision', 'facts' => $categories]);
+    }
+
+    public function test_text_evidence_preview_keeps_file_contents_private_and_escaped(): void
+    {
+        $this->seed();
+        Storage::fake('local');
+        $officer = $this->person(5, 'evidence-officer');
+        $student = $this->person(4, 'other-student');
+        $case = Application::create(['created_by' => $officer->id, 'reference' => 'CASE-PREVIEW', 'name' => 'Preview applicant',
+            'email' => 'preview@example.test', 'program_code' => 'DIT', 'intake' => 'JAN27', 'intake_type' => 'Intake A',
+            'student_type' => 'Credit Transfer', 'status' => 'submitted']);
+        $csv = $case->documents()->create(['kind' => 'credit_transfer', 'path' => 'evidence.csv', 'original_name' => 'evidence.csv',
+            'uploaded_by' => $officer->id]);
+        Storage::disk('local')->put($csv->path, "Module,Details\nABC101,<script>alert(1)</script>\n");
+        $previewUrl = route('applications.preview', $csv);
+
+        $this->actingAs($officer)->get($previewUrl)->assertOk()->assertSee('ABC101')
+            ->assertSee('<script>alert(1)</script>')->assertDontSee('<script>alert(1)</script>', false);
+        $this->get(route('applications.document', $csv))->assertOk()->assertDownload();
+        $word = $case->documents()->create(['kind' => 'syllabus', 'path' => 'syllabus.docx', 'original_name' => 'syllabus.docx',
+            'uploaded_by' => $officer->id]);
+        $archive = new \ZipArchive;
+        $this->assertTrue($archive->open(Storage::disk('local')->path($word->path), \ZipArchive::CREATE));
+        $archive->addFromString('word/document.xml', '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Module outline</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:p><w:r><w:t>Module ABC101</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>');
+        $archive->close();
+        $this->get(route('applications.preview', $word))->assertOk()->assertSee('Module outline')->assertSee('Module ABC101');
+        $this->actingAs($student)->get($previewUrl)->assertForbidden();
+    }
+
+    public function test_academic_staff_sign_in_to_their_scoped_dashboards(): void
+    {
+        $this->seed();
+        Program::create(['code' => 'DASH-A', 'name' => 'Assigned dashboard programme', 'department' => 'Technology']);
+        Program::create(['code' => 'DASH-B', 'name' => 'Other dashboard programme', 'department' => 'Other']);
+        $pd = $this->person(2, 'dashboard-pd', ['staff_position' => 'pd', 'assigned_programmes' => ['DASH-A']]);
+        $dean = $this->person(2, 'dashboard-dean', ['staff_position' => 'dean', 'staff_faculty' => 'Technology']);
+
+        foreach ([[$pd, 'pd', 'dean', 'Programme Director dashboard'], [$dean, 'dean', 'pd', 'Dean dashboard']] as [$user, $role, $other, $title]) {
+            $this->withSession(['url.intended' => route('portal.cases')])
+                ->post(route('login'), ['email' => $user->email, 'password' => 'TemporaryTest123!'])
+                ->assertRedirect(route('dashboard'));
+            $this->get(route('dashboard'))->assertRedirect(route($role.'.dashboard'));
+            $this->get(route($role.'.dashboard'))->assertOk()->assertSee($title)
+                ->assertSee('Assigned dashboard programme')->assertDontSee('Other dashboard programme');
+            $this->get(route($other.'.dashboard'))->assertForbidden();
+            $this->get(route('portal.cases'))->assertForbidden();
+            $this->post(route('logout'))->assertRedirect();
+        }
     }
 
     public function test_legacy_routes_and_delegated_actions_are_enforced_on_the_server(): void

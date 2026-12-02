@@ -6,6 +6,6 @@ Credit Transfer Management System by Shanjaay A/L Sivaniswaran, Raffles Universi
 - [Poster image (PNG, 300 dpi)](FYP2_Poster_A1.png)
 - [System demonstration (MP4, 4 min 55 sec)](https://github.com/Shanjaay13/fyp2-credit-transfer-management/blob/main/submission/FYP2_Demonstration_Video.mp4)
 - [Updated final project report (PDF)](https://github.com/Shanjaay13/fyp2-credit-transfer-management/blob/main/submission/FYP2_Report.pdf)
-- [Source code package (ZIP)](FYP2_Credit_Transfer_Source_Code.zip?raw=true)
+- [Latest source code (sourcecode.zip)](../sourcecode.zip?raw=true)
 
 The [repository README](../README.md) contains the setup instructions.

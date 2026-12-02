@@ -191,6 +191,8 @@ Route::middleware(['auth', 'mfa'])->group(function () {
     Route::post('/study-plan-review/{change}', [\App\Http\Controllers\StudentPlanChangeController::class, 'decide'])->name('portal.plan-requests.decide');
     Route::get('/case-planning/{application}', [RolePlanningController::class, 'index'])->name('personal-plans.index');
     Route::get('/case-planning/{application}/review', [RolePlanningController::class, 'review'])->name('personal-plans.review');
+    Route::post('/case-planning/{application}/{plan}/insights/{mode}', [RolePlanningController::class, 'insights'])
+        ->whereIn('mode', ['revision', 'explain'])->middleware('throttle:10,1')->name('personal-plans.insights');
     Route::post('/case-planning/{application}/{plan}/return', [RolePlanningController::class, 'returnPlan'])->name('personal-plans.return');
     Route::post('/case-planning/{application}/notes/{note}/resolve', [RolePlanningController::class, 'resolveNote'])->name('personal-plans.resolve-note');
     Route::post('/case-planning/{application}/generate', [RolePlanningController::class, 'generate'])->middleware('throttle:10,1')->name('personal-plans.generate');
@@ -217,7 +219,7 @@ Route::middleware(['auth', 'mfa'])->group(function () {
 
     // Combined Dean / Program Director (PD) routes
     Route::middleware('role:dean_pd')->prefix('pd')->name('pd.')->group(function () {
-        Route::get('/dashboard', [ProgramDirectorController::class, 'index'])->name('dashboard');
+        Route::get('/dashboard', [DashboardController::class, 'academic'])->name('dashboard');
         Route::get('/export-completeness', [ProgramDirectorController::class, 'exportCompletenessCsv'])->name('export-completeness');
         Route::get('/print-completeness', [ProgramDirectorController::class, 'printCompleteness'])->name('print-completeness');
         Route::get('/export-study-plans-3x3', [ProgramDirectorController::class, 'exportStudyPlans3x3Csv'])->name('export-study-plans-3x3');
@@ -251,7 +253,7 @@ Route::middleware(['auth', 'mfa'])->group(function () {
 
     // Dean routes
     Route::middleware('role:dean_pd')->prefix('dean')->name('dean.')->group(function () {
-        Route::get('/dashboard', [DeanController::class, 'index'])->name('dashboard');
+        Route::get('/dashboard', [DashboardController::class, 'academic'])->name('dashboard');
         Route::get('/student/{id}/transcript', [DeanController::class, 'showStudentTranscript'])->name('student-transcript');
         Route::post('/student/{id}/approve-special-status', [DeanController::class, 'approveSpecialStatus'])->name('approve-special-status');
         Route::post('/student/{id}/reject-special-status', [DeanController::class, 'rejectSpecialStatus'])->name('reject-special-status');
@@ -325,6 +327,7 @@ Route::middleware(['auth', 'mfa'])->name('portal.')->group(function () {
     Route::get('/intake-cases/intake-groups', [IntakeCaseController::class, 'intakeGroups'])->name('cases.intake-groups');
     Route::post('/intake-cases', [IntakeCaseController::class, 'store'])->name('cases.store');
     Route::get('/intake-cases/{application}', [IntakeCaseController::class, 'show'])->name('cases.show');
+    Route::get('/intake-cases/{application}/study-plan', [IntakeCaseController::class, 'studyPlan'])->name('cases.study-plan');
     Route::post('/intake-cases/{application}', [IntakeCaseController::class, 'update'])->name('cases.update');
     Route::post('/intake-cases/{application}/upload', [IntakeCaseController::class, 'upload'])->name('cases.upload');
     Route::post('/intake-cases/{application}/documents/{document}/verify', [IntakeCaseController::class, 'verifyDocument'])->name('cases.documents.verify');
@@ -344,6 +347,7 @@ Route::middleware(['auth', 'mfa'])->name('portal.')->group(function () {
     Route::post('/intake-templates/{template}/modules', [RoleStudyController::class, 'module'])->name('templates.module');
     Route::post('/intake-templates/{template}/placement', [RoleStudyController::class, 'placeModule'])->name('templates.placement');
     Route::post('/intake-templates/{template}/placement/undo', [RoleStudyController::class, 'undoPlacement'])->name('templates.placement.undo');
+    Route::post('/intake-templates/{template}/modules/{module}/matching-evidence', [RoleStudyController::class, 'saveMappingEvidence'])->name('templates.mapping-evidence');
     Route::post('/intake-templates/{template}/modules/{module}/archive', [RoleStudyController::class, 'removeModule'])->name('templates.module.archive');
     Route::post('/intake-templates/{template}/archive', [RoleStudyController::class, 'templateState'])->name('templates.archive');
     Route::post('/intake-templates/{template}/publish', [RoleStudyController::class, 'templateState'])->name('templates.publish');

@@ -15,10 +15,9 @@ class PortalRoleAccess
         }
         $role = $user->portalRole();
         abort_unless($role, 403, 'Ask the System Administrator to assign a portal role.');
-        if ($request->routeIs('dashboard')) {
+        if ($request->routeIs('dashboard') && ! in_array($role, ['pd', 'dean'], true)) {
             return redirect()->route(match ($role) {
                 'admin' => 'portal.admin.students', 'officer' => 'portal.cases',
-                'pd' => 'exemptions.index', 'dean' => 'portal.planning',
                 'student' => 'student.dashboard',
             });
         }
@@ -26,13 +25,13 @@ class PortalRoleAccess
         $allowed = match ($role) {
             'admin' => $request->routeIs('portal.admin.*', 'curricula.*'),
             'officer' => $request->routeIs('portal.cases*', 'portal.officer.*', 'applications.document', 'applications.preview', 'personal-plans.export'),
-            'pd' => $request->routeIs('exemptions.*', 'personal-plans.*', 'portal.plan-requests.*', 'notifications.*', 'portal.templates*', 'portal.reports.*', 'portal.planning', 'portal.academic.rules', 'curricula.*', 'applications.document', 'applications.preview'),
-            'dean' => $request->routeIs('personal-plans.*', 'portal.plan-requests.*', 'notifications.*', 'portal.templates*', 'portal.reports.*', 'portal.planning*', 'portal.academic.rules', 'curricula.*', 'applications.document', 'applications.preview'),
+            'pd' => $request->routeIs('dashboard', 'pd.dashboard', 'exemptions.*', 'portal.cases.study-plan', 'personal-plans.*', 'portal.plan-requests.*', 'notifications.*', 'portal.templates*', 'portal.reports.*', 'portal.planning', 'portal.academic.rules', 'curricula.*', 'applications.document', 'applications.preview'),
+            'dean' => $request->routeIs('dashboard', 'dean.dashboard', 'personal-plans.*', 'portal.plan-requests.*', 'notifications.*', 'portal.templates*', 'portal.reports.*', 'portal.planning*', 'portal.academic.rules', 'curricula.*', 'applications.document', 'applications.preview'),
             'student' => $request->routeIs('student.dashboard', 'student.study-plan', 'student-personal-plan', 'student.plan-requests.*', 'notifications.*'),
         };
 
         // Direct bookmarks for the former role home screens now open the matching workspace.
-        if ($request->isMethod('get') && $request->routeIs($role.'.dashboard') && $role !== 'student') {
+        if ($request->isMethod('get') && $request->routeIs($role.'.dashboard') && in_array($role, ['admin', 'officer'], true)) {
             return redirect()->route('dashboard');
         }
         if ($request->isMethod('get') && $role === 'officer' && $request->routeIs('applications.index')) {

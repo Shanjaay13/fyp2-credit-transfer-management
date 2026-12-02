@@ -29,18 +29,8 @@ class CurriculumWorkbookReader
 
             return [['name' => 'CSV', 'rows' => $rows, 'merges' => []]];
         }
-        $z = new ZipArchive;
-        if ($z->open($path) !== true) {
-            $this->fail('Use an XLSX workbook, CSV or searchable PDF.');
-        }
+        $z = $this->openOfficeArchive($path);
         try {
-            $total = 0;
-            for ($i = 0; $i < $z->numFiles; $i++) {
-                $total += $z->statIndex($i)['size'];
-                if ($total > 40 * 1024 * 1024) {
-                    $this->fail('Expanded workbook exceeds 40 MB.');
-                }
-            }
             $shared = [];
             if ($s = $z->getFromName('xl/sharedStrings.xml')) {
                 foreach ($this->xml($s)->xpath('//*[local-name()="si"]') as $x) {
@@ -130,13 +120,69 @@ class CurriculumWorkbookReader
                     }
                 }
                 ksort($rows);
-                $sheets[] = ['name' => (string) $sheet['name'], 'rows' => $rows, 'merges' => $merges];
+                $columns = [];
+                foreach ($xml->xpath('//*[local-name()="cols"]/*[local-name()="col"]') as $col) {
+                    $columns[] = ['min' => (int) $col['min'], 'max' => (int) $col['max'], 'width' => (float) $col['width']];
+                }
+                $sheets[] = ['name' => (string) $sheet['name'], 'rows' => $rows, 'merges' => $merges, 'columns' => $columns];
             }
 
             return $sheets;
         } finally {
             $z->close();
         }
+    }
+
+    /** Render the document body as escaped paragraphs and table rows in the evidence preview. */
+    public function wordPreview(string $path): array
+    {
+        $archive = $this->openOfficeArchive($path);
+        try {
+            $xml = $this->xml($archive->getFromName('word/document.xml') ?: '');
+            $body = $xml->xpath('/*[local-name()="document"]/*[local-name()="body"]');
+            if (! $body) {
+                $this->fail('This Word file has no readable document body.');
+            }
+            $text = fn ($element) => implode('', array_map('strval', $element->xpath('.//*[local-name()="t"]')));
+            $rows = [];
+            foreach ($body[0]->xpath('./*[local-name()="p" or local-name()="tbl"]') as $block) {
+                if ($block->getName() === 'p') {
+                    $rows[] = [$text($block)];
+                } else {
+                    foreach ($block->xpath('./*[local-name()="tr"]') as $row) {
+                        $rows[] = array_map($text, $row->xpath('./*[local-name()="tc"]'));
+                        if (count($rows) > 150) {
+                            break;
+                        }
+                    }
+                }
+                if (count($rows) > 150) {
+                    break;
+                }
+            }
+
+            return [['name' => 'Word document', 'rows' => $rows]];
+        } finally {
+            $archive->close();
+        }
+    }
+
+    private function openOfficeArchive(string $path): ZipArchive
+    {
+        $archive = new ZipArchive;
+        if ($archive->open($path) !== true) {
+            $this->fail('The Office document could not be opened.');
+        }
+        $total = 0;
+        for ($i = 0; $i < $archive->numFiles; $i++) {
+            $total += $archive->statIndex($i)['size'];
+            if ($total > 40 * 1024 * 1024) {
+                $archive->close();
+                $this->fail('Expanded Office document exceeds 40 MB.');
+            }
+        }
+
+        return $archive;
     }
 
     private function pdf(string $path): array

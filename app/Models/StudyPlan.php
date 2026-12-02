@@ -35,7 +35,7 @@ class StudyPlan extends Model
     public function intakeKey(): ?string
     {
         return $this->curriculum_track_key
-            ?? (preg_match('/^Intake\s+([A-Z0-9_-]+)(?:\s|$)/i', $this->track, $match) ? strtoupper($match[1]) : null);
+            ?? (preg_match('/^(?:(?:Intake|Track)\s+([A-Z0-9_-]+)(?:\s|$)|([A-Z0-9])$)/i', $this->track, $match) ? strtoupper($match[1] ?: $match[2]) : null);
     }
 
     public function scheduledAdmissionTerms(): array

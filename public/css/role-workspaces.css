@@ -138,59 +138,111 @@
     font-size: 14px;
 }
 .role-workspace .placement-form [data-plan-feedback] :is(p, ul) { margin: 0; }
+.role-workspace .current-study-plan:has(.placement-editor[open]) > .current-plan-matrix {
+    display: none;
+}
 .role-workspace .placement-board {
+    margin: 20px 0 24px;
+    border: 1px solid #d9e0e7;
+    border-radius: 12px;
+}
+.role-workspace .placement-matrix-frame {
+    min-width: 650px;
+}
+.portal .role-workspace table.placement-matrix {
+    display: table;
+    width: 100%;
+    max-width: none;
+    table-layout: fixed;
+    border-collapse: separate;
+    border-spacing: 0;
+}
+.portal .role-workspace .placement-matrix th {
+    background: #eef3f8;
+    text-align: left;
+    padding: 12px 16px !important;
+    font-size: 14px;
+}
+.role-workspace .placement-matrix th:first-child {
+    width: 88px;
+}
+.portal .role-workspace .placement-matrix tbody :is(th, td) {
+    border-top: 1px solid #d9e0e7;
+    vertical-align: top;
+}
+.portal .role-workspace .placement-matrix td.placement-term {
+    padding: 14px !important;
+    border-left: 1px solid #d9e0e7;
+    background: #f8fafc;
+}
+.portal .role-workspace .placement-matrix td.placement-term[data-drop-allowed] {
+    background: #fdf6f0;
+    box-shadow: inset 0 0 0 1px #c88b65;
+}
+.portal .role-workspace .placement-matrix td.placement-term[data-drop-target] {
+    background: #fbecdf;
+    box-shadow: inset 0 0 0 2px #93451e;
+}
+.portal .role-workspace .placement-term .placement-term-heading {
+    margin: 0 0 10px;
+    color: #526176;
+    font-size: 13px !important;
+    font-weight: 650;
+}
+.role-workspace .placement-modules {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr));
-    gap: 16px;
-    margin: 16px 0;
+    gap: 8px;
+    list-style: none;
+    margin: 0;
+    padding: 0;
 }
-.role-workspace .placement-term {
-    min-width: 0;
-    padding: 12px;
-    border: 1px solid #d9e0e7;
-    border-radius: 8px;
-    background: #f4f6f8;
-}
-.role-workspace .placement-term[data-drop-allowed] { border-color: #93451e; }
-.role-workspace .placement-term[data-drop-target] { background: #fbefe7; outline: 2px solid #93451e; }
-.role-workspace .placement-term-heading,
-.role-workspace .placement-module-meta {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    align-items: center;
-    gap: 4px 10px;
-}
-.role-workspace .placement-term-heading h3,
-.role-workspace .placement-module h4 { margin: 0 !important; }
-.role-workspace .placement-term-heading > span,
-.role-workspace .placement-module-meta { color: #526176; font-size: 13px; }
-.role-workspace .placement-modules { list-style: none; margin: 0; padding: 0; }
 .role-workspace .placement-module {
-    padding: 12px;
-    margin-top: 10px;
-    border: 1px solid #d9e0e7;
-    border-radius: 8px;
+    min-width: 0;
+    border: 1px solid #cbd5e1;
+    border-radius: 9px;
     background: #fff;
     overflow-wrap: anywhere;
 }
-.role-workspace .placement-module[data-dragging] { opacity: .6; }
-.role-workspace .placement-module .placement-drag {
-    display: none;
-    cursor: grab;
-    padding: 2px 8px;
-    border: 1px solid #d9e0e7;
-    border-radius: 5px;
-    user-select: none;
+.role-workspace .placement-module[data-dragging] { opacity: .55; }
+.portal .role-workspace .placement-module summary {
+    position: relative;
+    margin: 0;
+    padding: 9px 12px 9px 29px;
+    min-height: 44px;
+    border-radius: 8px;
+    list-style: none;
+    font-size: 14px;
+    line-height: 1.5;
+}
+.role-workspace .placement-module summary::-webkit-details-marker { display: none; }
+.role-workspace .placement-module summary::before {
+    content: "";
+    position: absolute;
+    top: 17px;
+    inset-inline-start: 12px;
+    width: 6px;
+    height: 6px;
+    border: solid #526176;
+    border-width: 0 2px 2px 0;
+    transform: rotate(-45deg);
+}
+.role-workspace .placement-module details[open] > summary::before {
+    top: 15px;
+    transform: rotate(45deg);
 }
 @media (any-pointer: fine) {
-    .role-workspace [data-drag-ready] .placement-drag { display: inline-block; }
+    .portal .role-workspace .placement-module summary { cursor: grab; }
+    .portal .role-workspace .placement-module summary:active { cursor: grabbing; }
 }
-.role-workspace .placement-module h4 + label { margin-top: 10px; }
-.role-workspace .placement-module > label { gap: 4px; }
-.portal .role-workspace .placement-module > .wf-check { margin: 8px 0 0; }
-.portal .role-workspace .placement-module [data-module-term] { width: 100%; padding-inline-end: 42px !important; }
-.role-workspace .placement-module .placement-offering-status { margin: 6px 0 12px; color: #526176; font-size: 13px; }
+.role-workspace .placement-module-details {
+    padding: 12px;
+    border-top: 1px solid #e4ebf1;
+}
+.portal .role-workspace .placement-module-details p {
+    margin: 0 0 8px;
+    font-size: 13px !important;
+}
+.portal .role-workspace .placement-module-details .wf-check { margin: 8px 0 0; }
 
 .student-overview-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; align-items: start; margin-bottom: 24px; }
 .role-workspace .student-overview-grid .wf-panel { margin: 0; }
@@ -236,25 +288,13 @@
 .role-workspace .study-plan-views > a:hover { border-color: #93451e; }
 .role-workspace .study-plan-views > a[aria-current="page"] { border-color: #93451e; background: #fbefe7; color: #763614; }
 .role-workspace .plan-version-changes { margin-top: 24px; }
-.role-workspace .plan-change-list,
 .role-workspace .plan-change-tags { list-style: none; margin: 0; padding: 0; }
-.role-workspace .plan-change-list > li {
-    margin-top: 12px;
-    padding: 14px 16px;
-    border: 1px solid #d9e0e7;
-    border-radius: 8px;
-    overflow-wrap: anywhere;
-}
-.role-workspace .plan-change-heading,
 .role-workspace .plan-change-tags {
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
     gap: 6px 12px;
 }
-.role-workspace .plan-change-heading { justify-content: space-between; }
-.role-workspace .plan-change-heading h3 { margin: 0 !important; }
-.role-workspace .plan-change-heading h3 > span { color: #526176; }
 .role-workspace .plan-change-tag {
     padding: 2px 8px;
     border-radius: 5px;
@@ -265,16 +305,6 @@
 }
 .role-workspace .plan-change-tag:is(.exempted, .already-completed, .partial-credit) { background: #e5f1e7; color: #205133; }
 .role-workspace .plan-change-tag:is(.unallocated, .missing-from-saved-plan) { background: #fbeee0; color: #7d3d1b; }
-.role-workspace .plan-change-comparison {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
-    gap: 10px 20px;
-    margin: 10px 0 0;
-}
-.role-workspace .plan-change-comparison dt { font-size: 13px; font-weight: 600; color: #526176; }
-.role-workspace .plan-change-comparison dd { margin: 3px 0 0; }
-.role-workspace .plan-change-comparison dd > span { display: block; font-size: 14px; }
-
 .role-workspace .review-anchor,
 .workflow #assessment-mappings { scroll-margin-top: 104px; }
 .role-workspace .review-summary {
@@ -342,3 +372,100 @@
     .role-workspace .plan-matrix :is(th, td) { padding: 4px; }
     .role-workspace .plan-matrix tbody { break-inside: avoid; }
 }
+
+.role-workspace .case-list-filters {
+    display: grid;
+    gap: 12px;
+    max-width: 38rem;
+}
+
+.role-workspace .case-list-filters > label {
+    display: grid;
+    gap: 8px;
+    margin: 0;
+}
+
+.role-workspace .wf-panel + .case-list-group {
+    margin-top: 36px;
+}
+
+.role-workspace .case-list-group h2 {
+    margin: 0 0 20px;
+    font-size: 1.75rem;
+    font-weight: 750;
+}
+
+.role-workspace .academic-dashboard-grid {
+    margin-bottom: 24px;
+}
+
+.role-workspace .academic-dashboard-grid > .wf-panel {
+    display: flex;
+    flex-direction: column;
+    align-items: start;
+    margin: 0;
+}
+
+.role-workspace .academic-dashboard-grid .wf-button {
+    margin-top: auto;
+}
+
+.role-workspace .study-plan-comparison {
+    overflow-x: auto;
+    margin: 1rem 0;
+    border: 1px solid #d8e1ed;
+    border-radius: 12px;
+}
+.role-workspace .study-plan-comparison table { width: 100%; min-width: 38rem; border-collapse: collapse; }
+.role-workspace .study-plan-comparison th,
+.role-workspace .study-plan-comparison td { padding: .9rem 1.1rem; text-align: left; vertical-align: top; }
+.role-workspace .study-plan-comparison thead { background: #eef2f7; }
+.role-workspace .study-plan-comparison thead th { width: 33.33%; }
+.role-workspace .study-plan-comparison tbody tr { border-top: 1px solid #d8e1ed; }
+.portal .role-workspace .study-plan-comparison tbody tr.plan-comparison-changed > :is(th, td) { background: #fff2df; }
+.role-workspace .study-plan-comparison .plan-comparison-semester > th { background: #eef2f7; }
+.role-workspace .student-plan-group + .student-plan-group { margin-top: 32px; }
+.role-workspace .student-plan-group h2 { margin-bottom: 18px; font-size: 24px; }
+.role-workspace .study-plan-comparison tbody tr.plan-comparison-changed th { box-shadow: inset 3px 0 #9b551b; }
+.role-workspace .plan-comparison-meta,
+.role-workspace .plan-comparison-code { display: block; margin: .2rem 0; color: #4b5b71; font-size: .85em; }
+.role-workspace .study-plan-comparison .plan-change-tags { margin: .5rem 0; }
+
+.role-workspace .dashboard-review .wf-grid { align-items: start; }
+.role-workspace .dashboard-review-list { list-style: none; margin: 0; padding: 0; }
+.role-workspace .dashboard-review-list li { padding: .65rem 0; border-bottom: 1px solid #d8e1ed; }
+.role-workspace .dashboard-review-list small { display: block; margin-top: .15rem; color: #4b5b71; }
+.portal .role-workspace .planning-review-priority > :is(th, td) { background: #fff5e5; }
+.portal .role-workspace .planning-review-priority > th { box-shadow: inset 3px 0 #9b551b; }
+
+.role-workspace .study-plan-type {
+    display: inline-block;
+    margin-bottom: .55rem;
+    padding: .35rem .8rem;
+    border: 1px solid #a1bbdb;
+    border-radius: 999px;
+    background: #eaf2fc;
+    color: #1f496f;
+    font-size: .84rem;
+    font-weight: 700;
+}
+.role-workspace .study-plan-type-personal { border-color: #d5af96; background: #fff1e6; color: #773c1b; }
+.role-workspace .study-plan-type-changes { border-color: #bdafd6; background: #f3edf9; color: #553878; }
+.role-workspace .study-plan-review-issues {
+    margin: 1rem 0;
+    padding: .85rem 1.1rem;
+    border: 1px solid #ddc59a;
+    border-left: 4px solid #9b551b;
+    border-radius: 8px;
+    background: #fff8e9;
+    color: #593615;
+}
+.role-workspace .study-plan-review-issues h3,
+.role-workspace .study-plan-review-issues ul,
+.role-workspace .study-plan-last-modules { margin: .25rem 0; }
+.role-workspace .study-plan-review-issues li + li { margin-top: .3rem; }
+
+.role-workspace .study-plan-matrix-caption { text-align: center; }
+.role-workspace .study-plan-matrix-name { display: block; }
+.role-workspace .study-plan-matrix-caption .study-plan-type { margin-bottom: .35rem; }
+.role-workspace .placement-matrix .study-plan-matrix-caption { padding: .75rem; background: #fff1c6; }

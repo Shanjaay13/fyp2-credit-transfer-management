@@ -13,7 +13,7 @@ class ExemptionAssessment extends Model
 
     protected function casts(): array
     {
-        return ['policy_snapshot' => 'array', 'eligibility_checks' => 'array', 'reviewed_at' => 'datetime', 'exemptions_approved_at' => 'datetime'];
+        return ['automatically_prepared' => 'boolean', 'policy_snapshot' => 'array', 'eligibility_checks' => 'array', 'reviewed_at' => 'datetime', 'exemptions_approved_at' => 'datetime'];
     }
 
     public function rows()

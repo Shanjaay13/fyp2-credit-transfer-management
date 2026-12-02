@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Application;
 use App\Models\User;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 
 class TransferReviewQueue
@@ -13,6 +14,51 @@ class TransferReviewQueue
         'blockers' => 'Resolve placement blockers', 'review' => 'Review draft', 'activate' => 'Waiting for activation',
         'publish' => 'Publication', 'generate' => 'Generate or update plan', 'published' => 'Published',
     ];
+
+    public function planning(User $actor): Collection
+    {
+        $cases = Application::where('student_type', 'Credit Transfer')
+            ->whereIn('program_code', AcademicScope::programmes($actor)->select('code'))
+            ->where(fn ($query) => $query->whereNull('user_id')->orWhereHas('student'))
+            ->when($actor->isPD(), fn ($query) => $query->where('assigned_pic_id', $actor->id))
+            ->where(fn ($query) => $query
+                ->whereHas('assessments', fn ($assessment) => $assessment->where('status', 'reviewed')->orWhere('automatically_prepared', true))
+                ->orWhereHas('personalPlans')
+                ->when($actor->isPD(), fn ($query) => $query->orWhereNotNull('assigned_at')))
+            ->latest('id')->get();
+
+        return $cases->map(function (Application $case) use ($actor) {
+            $published = $case->publishedPersonalPlan();
+            $affected = $published && ! $case->personalPlanMatches($published);
+            $url = route($actor->isDean() ? 'personal-plans.review' : 'personal-plans.index', $case);
+
+            if (! $case->handoffIsCurrent()) {
+                return ['case' => $case, 'label' => 'Waiting for case handoff', 'url' => $url, 'priority' => null, 'affected' => $affected];
+            }
+
+            $next = $this->next($case, $actor);
+            $needsPublisher = $next['key'] === 'publish' || ($next['key'] === 'review' && $case->preparedAssessment());
+            $priority = match ($next['key']) {
+                'review', 'publish' => $needsPublisher && ! $actor->can_publish_academic_data ? null : 0,
+                'notes', 'assessment', 'evidence' => $actor->isPD() ? 1 : null,
+                'generate', 'blockers' => 2,
+                default => null,
+            };
+            $label = match (true) {
+                $needsPublisher && ! $actor->can_publish_academic_data => 'Awaiting an authorised approver',
+                $actor->isDean() && $next['key'] === 'notes' => 'Awaiting Programme Director response',
+                $actor->isDean() && in_array($next['key'], ['assessment', 'evidence'], true) => 'Awaiting Programme Director assessment',
+                $next['key'] === 'review' => 'Review personalised plan',
+                $affected && $next['key'] === 'generate' => 'Review changed plan inputs',
+                default => $next['label'],
+            };
+            if ($actor->isPD() || in_array($next['key'], ['generate', 'blockers', 'publish'], true)) {
+                $url = $next['url'];
+            }
+
+            return ['case' => $case, 'label' => $label, 'url' => $url, 'priority' => $priority, 'affected' => $affected];
+        })->sortBy(fn (array $item) => $item['priority'] ?? PHP_INT_MAX)->values();
+    }
 
     public function next(Application $case, User $actor): array
     {
@@ -28,6 +74,17 @@ class TransferReviewQueue
         if (! $assessment) {
             $evidence = $case->documents()->where('kind', 'transcript')->exists() ? 'transcript' : 'academic evidence';
             return ['key' => 'evidence', 'label' => 'Review '.$evidence.' and start mappings', 'url' => $assessmentUrl.'#assessment-mappings'];
+        }
+        if ($assessment->automatically_prepared && $assessment->status === 'draft') {
+            $prepared = $case->personalPlans()->where('exemption_assessment_id', $assessment->id)->where('status', 'draft')->latest('version')->first();
+            if ($prepared && $case->personalPlanMatches($prepared)) {
+                $remaining = count($prepared->proposal['unallocated'] ?? []);
+
+                return $remaining
+                    ? ['key' => 'blockers', 'label' => $remaining.' '.Str::plural('module', $remaining).' still need a valid placement',
+                        'url' => $planning.'#planning-blockers-'.$prepared->version]
+                    : ['key' => 'review', 'label' => 'Review automatically prepared study plan', 'url' => $planning.'#current-study-plan'];
+            }
         }
         if ($assessment->status !== 'reviewed' || ! $assessment->exemptions_approved_at) {
             $pending = $assessment->rows()->where('decision', 'clarify')->count();

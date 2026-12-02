@@ -5,15 +5,13 @@ for (const form of document.querySelectorAll('[data-plan-preview]')) {
     let dragged;
 
     function updateTerm(column) {
-        const modules = [...column.querySelectorAll('[data-placement-module]')];
-        column.querySelector('[data-term-credits]').textContent = modules.reduce((sum, module) => sum + Number(module.dataset.credits), 0);
-        column.querySelector('[data-placement-empty]').hidden = modules.length > 0;
+        column.querySelector('[data-placement-empty]').hidden = Boolean(column.querySelector('[data-placement-module]'));
     }
 
     function moveModule(select) {
         const module = select.closest('[data-placement-module]');
         const status = module.querySelector('[data-offering-status]');
-        if (status) status.textContent = 'Offering status: ' + select.selectedOptions[0].dataset.status;
+        if (status) status.textContent = 'Offering status · ' + select.selectedOptions[0].dataset.status;
         const from = module.closest('[data-placement-term]');
         const to = terms.get(select.value);
         if (!to || from === to) return;
@@ -72,7 +70,6 @@ for (const form of document.querySelectorAll('[data-plan-preview]')) {
         }
     }
 
-    form.dataset.dragReady = '';
     form.addEventListener('dragstart', event => {
         const handle = event.target.closest('[data-placement-handle]');
         if (!handle || !event.dataTransfer) return;

@@ -41,11 +41,10 @@
 <div class="wf-grid planning-rule-fields">
 <label>Credit limit per teaching term<input type="number" name="max_credits" min="1" max="60" value="{{ $rules['max_credits'] ?? '' }}"><small>Used when the Administrator has set no shared limit for this programme.</small></label>
 <label>Eligible external programmes<select multiple name="cross_programmes[]">@foreach($offeringProgrammes->where('code','!=',$p->code) as $offering)<option value="{{ $offering->code }}" @selected(in_array($offering->code,$rules['cross_programmes'] ?? []))>{{ $offering->name }}</option>@endforeach</select></label>
-<label>Confirmed offering calendar through<input type="month" name="confirmed_through" value="{{ $rules['confirmed_through'] ?? '' }}"></label>
+
 </div>
-<label class="wf-check"><input type="checkbox" name="cross_cohort" value="1" @checked($rules['cross_cohort'] ?? false)> Use offerings in another cohort of the same programme</label>
+
 <label class="wf-check"><input type="checkbox" name="external_prerequisites" value="1" @checked($rules['external_prerequisites'] ?? true)> Accepted equivalent transfers fulfil prerequisites</label>
-<label class="wf-check"><input type="checkbox" name="allow_projected" value="1" @checked($rules['allow_projected'] ?? false)> Allow projections from confirmed annual offerings</label>
 <label>Minimum credits before taking a module (one CODE=credits rule per line)<textarea name="minimum_prior_credits" maxlength="2000">{{ collect($rules['minimum_prior_credits'] ?? [])->map(fn ($credits,$code) => $code.'='.$credits)->join("\n") }}</textarea></label>
 <label>Internship, project and programme review notes<textarea name="special_rules" maxlength="2000">{{ $rules['special_rules'] ?? '' }}</textarea></label>
 <button class="wf-button">Save programme rules</button></form></details>

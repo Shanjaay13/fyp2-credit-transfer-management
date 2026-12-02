@@ -7,6 +7,8 @@
     $permitted = fn ($task) => !$actor->delegated_by || in_array($task, $actor->delegated_tasks ?? []);
     $detailsSaved = session('case_details_saved') === $application->id;
     $canAmend = (!$application->registered_at && $application->status !== 'enrolled') || $application->amendmentAllowed();
+    $isCreditTransfer = $application->student_type === 'Credit Transfer';
+    $missingTransferForm = $isCreditTransfer && !$application->documents->contains('kind', 'credit_transfer');
 @endphp
 <div class="workflow role-workspace">
     <header class="wf-heading"><div><h1>{{ $application->name }}</h1><p><span class="case-reference">Case reference {{ $application->reference }}</span> · {{ $application->program_code }} · {{ $application->intake }} · {{ $application->intake_type }}</p></div>
@@ -16,10 +18,14 @@
         <h2>Case and registration</h2>
         <dl class="wf-grid">
             <div><dt>Category</dt><dd>{{ $application->student_type }}</dd></div><div><dt>Official ID</dt><dd>{{ $application->student_id ?? 'Awaiting issue' }}</dd></div>
-            <div><dt>Case status</dt><dd>{{ $application->assessmentIsReviewed() ? 'Assessed' : ($application->handoffIsCurrent() ? 'Assigned' : 'Awaiting review') }}</dd></div>
+            <div><dt>Case status</dt><dd>{{ $application->intakeCaseStatusLabel() }}</dd></div>
             <div><dt>Registration</dt><dd>{{ $application->registered_at ? 'Active' : 'Provisional' }}</dd></div>
             <div><dt>Payment</dt><dd>{{ $application->payment_verified_at ? 'Confirmed' : 'Pending' }}</dd></div>
-            <div><dt>Personalised plan</dt><dd>{{ $application->publishedPersonalPlan() ? 'Published' : ($registrationPlan && !$registrationBlocker ? 'Reviewed for activation' : ($hasDraft ? 'Draft' : ($plans->isNotEmpty() ? 'Reviewed plan on file' : 'Awaiting draft'))) }}</dd></div>
+            @if($isCreditTransfer)
+                <div><dt>Personalised plan</dt><dd>{{ $application->publishedPersonalPlan() ? 'Published' : ($registrationPlan && !$registrationBlocker ? 'Reviewed for activation' : ($hasDraft ? 'Draft' : ($plans->isNotEmpty() ? 'Reviewed plan on file' : 'Awaiting draft'))) }}</dd></div>
+            @else
+                <div><dt>Study plan</dt><dd><a href="{{ route('portal.cases.study-plan', $application) }}">View standard intake plan</a></dd></div>
+            @endif
         </dl>
     </section>
     @if(!$application->registered_at && $permitted('entry'))
@@ -44,11 +50,14 @@
     @endif
     <section class="wf-panel" id="case-documents">
         <h2>Document checklist</h2>
-        @if($application->student_type === 'Credit Transfer' && !$application->documents->contains('kind', 'credit_transfer'))<p class="prerequisite-warning">Required credit transfer form is missing.</p>@endif
+        @if($isCreditTransfer && $application->automatic_plan_state)
+            <p role="status"><strong>Automatic planning</strong> · {{ $application->automatic_plan_state['message'] }}</p>
+        @endif
+        @if($missingTransferForm)<p class="prerequisite-warning">Required credit transfer form is missing.</p>@endif
         <ul>
         @forelse ($application->documents as $document)
             <li>{{ $document->kind === 'credit_transfer' ? 'Credit transfer form' : \App\Models\Application::documentLabel($document->kind) }} · {{ $document->original_name }} · {{ $document->verified_at ? 'Verified' : 'Awaiting verification' }}
-                @if($permitted('documents') && in_array(strtolower(pathinfo($document->original_name, PATHINFO_EXTENSION)), ['pdf','jpg','jpeg','png']))
+                @if($permitted('documents') && $document->previewFormat())
                     <a target="_blank" rel="noopener" href="{{ route('applications.preview', $document) }}">Preview</a>
                 @endif
                 @if($permitted('documents'))<a href="{{ route('applications.document', $document) }}">Download</a>@endif
@@ -75,10 +84,12 @@
             <p class="wf-meta">An approved amendment is required to replace evidence after registration.</p>
         @endif
     </section>
-    @if($application->student_type === 'Credit Transfer')
-    <section class="wf-panel">
+    <section class="wf-panel" id="case-assignment">
         <h2>Programme Director assignment</h2>
-        @if($application->pic && $application->assigned_at)
+        @error('pic_id', 'assignment')
+            <p class="form-error" role="alert">{{ $message }}</p>
+        @enderror
+        @if($application->picAssignmentLabel() === 'Assigned')
             <p>{{ $application->pic->name }} · {{ $application->assigned_at->format('d M Y H:i') }}</p>
         @elseif($application->pic)
             <p>Previous reviewer {{ $application->pic->name }}. This case needs a new assignment.</p>
@@ -86,45 +97,79 @@
             <p>{{ $application->assigned_pic_id ? 'The previous reviewer is inactive. Reassign this case.' : 'No PD assigned.' }}</p>
         @endif
         @if($permitted('assign'))
-            @if($canAmend)
-                <form class="wf-filters" method="POST" action="{{ route('portal.cases.assign', $application) }}">@csrf
-                    <label>PD in this programme<select name="pic_id" required><option value="">Select a PD</option>@foreach($pics as $pic)<option value="{{ $pic->id }}">{{ $pic->name }}</option>@endforeach</select></label>
-                    <button class="wf-button wf-primary">Assign and email PIC</button>
-                </form>
+            @if(!$isCreditTransfer || $canAmend)
+                @if($missingTransferForm)
+                    <p class="prerequisite-warning">
+                        Upload the credit transfer form in the <a href="#case-documents">Document checklist</a> before assigning the case.
+                    </p>
+                @else
+                    <form class="wf-filters" method="POST" action="{{ route('portal.cases.assign', $application) }}">@csrf
+                        <label>PD in this programme<select name="pic_id" required><option value="">Select a PD</option>@foreach($pics as $pic)<option value="{{ $pic->id }}" @selected((string) old('pic_id') === (string) $pic->id)>{{ $pic->name }}</option>@endforeach</select></label>
+                        <button class="wf-button wf-primary">Assign and email PIC</button>
+                    </form>
+                @endif
             @endif
-            @if(in_array($history->first()?->email_status, ['failed','pending']))
+            @if(!$missingTransferForm && $application->assignmentIsCurrent() && in_array($history->first()?->email_status, ['failed','pending']))
                 <form method="POST" action="{{ route('portal.cases.retry', $application) }}">@csrf<button class="wf-button">Retry assignment email</button></form>
             @endif
         @endif
-        <ul>@foreach($history as $entry)<li>{{ $entry->created_at }} · {{ $entry->officer }} assigned {{ $entry->pic }} · Email {{ $entry->email_status }}</li>@endforeach</ul>
+        <ul>@foreach($history as $entry)<li>{{ $entry->created_at }} · {{ $entry->officer }} assigned {{ $entry->pic }} · {{ $entry->email_status === 'not_required' ? 'Portal notification' : 'Email '.$entry->email_status }}</li>@endforeach</ul>
     </section>
-    @endif
-    <section class="wf-panel">
-        <h2>Confirm registration and activate access</h2>
-        <p class="wf-meta">Record registration and payment once the university confirms them. For a credit-transfer case, attach the reviewed plan when activating the student's portal access.</p>
-        @if($application->registration_document_id)
-            <p>Registered with plan version {{ $plans->firstWhere('id', $application->registration_plan_id)?->version ?? 'on file' }}.
-                <a href="{{ route('applications.document', $application->registration_document_id) }}">Download attached plan</a></p>
-        @endif
-        @foreach($plans as $plan)
-            @if($permitted('activate') && ($application->registered_at || (!$registrationBlocker && $registrationPlan?->id === $plan->id)))
-                <p>Version {{ $plan->version }} · {{ $plan->published_at ? 'Published' : 'Reviewed for registration' }}
-                    <a href="{{ route('personal-plans.export', [$application, $plan, 'format' => 'xlsx']) }}">Excel</a> ·
-                    <a href="{{ route('personal-plans.export', [$application, $plan, 'format' => 'print']) }}">PDF / print</a></p>
+    <section class="wf-panel" id="registration">
+        @if($application->registered_at)
+            <h2>Registration and study plans</h2>
+            <p>Registration confirmed on {{ $application->registered_at->format('d M Y') }}.</p>
+            @if($isCreditTransfer)
+                @php($currentPlan = $application->publishedPersonalPlan() ?? $plans->firstWhere('id', $application->registration_plan_id))
+                @if($currentPlan || $application->registration_document_id)
+                    <h3>{{ $currentPlan?->published_at ? 'Published personalised plan' : 'Reviewed personalised plan' }}</h3>
+                    <p>
+                        @if($currentPlan && $permitted('activate'))
+                            <a href="{{ route('personal-plans.export', [$application, $currentPlan, 'format' => 'xlsx', 'layout' => 'schedule']) }}">Download current plan (3×3 Excel)</a>
+                            @if($currentPlan->published_at || $currentPlan->status === 'approved')
+                                · <a href="{{ route('personal-plans.export', [$application, $currentPlan, 'format' => 'print']) }}">PDF / print</a>
+                            @endif
+                        @endif
+                        @if($application->registration_document_id)
+                            @if($currentPlan && $permitted('activate')) · @endif
+                            <a href="{{ route('applications.document', $application->registration_document_id) }}">Download original registration attachment</a>
+                        @endif
+                    </p>
+                @endif
             @endif
-        @endforeach
+        @else
+            <h2>Confirm registration and activate access</h2>
+            <p class="wf-meta">Record registration and payment once the university confirms them.
+                @if($isCreditTransfer)
+                    @if($registrationPlan?->publish_on_activation)
+                        The approved plan will publish and notify the student when you confirm registration.
+                    @else
+                        Attach the reviewed personalised plan when activating the student's portal access.
+                    @endif
+                @else
+                    The student follows the published plan for their programme and intake.
+                @endif
+            </p>
+            @if($registrationPlan && !$registrationBlocker && $permitted('activate'))
+                <p>Plan reviewed for registration
+                    <a href="{{ route('personal-plans.export', [$application, $registrationPlan, 'format' => 'xlsx', 'layout' => 'schedule']) }}">3×3 Excel</a> ·
+                    <a href="{{ route('personal-plans.export', [$application, $registrationPlan, 'format' => 'print']) }}">PDF / print</a></p>
+            @endif
+        @endif
         @if(!$application->registered_at && $application->status !== 'enrolled' && $permitted('activate'))
             @if($registrationBlocker)
-                <p><strong>Reviewed study plan version unavailable</strong></p>
+                <p><strong>Reviewed study plan unavailable</strong></p>
                 <p>{{ $registrationBlocker }}</p>
             @else
                 <form method="POST" enctype="multipart/form-data" action="{{ route('portal.cases.activate', $application) }}">@csrf
                     <div class="wf-grid">
                         <label>Issued student ID<input name="student_id" value="{{ old('student_id', $application->student_id) }}" required></label>
                         <label>Finance payment reference<input name="payment_reference" value="{{ old('payment_reference', $application->payment_reference) }}" required></label>
-                        @if($application->student_type === 'Credit Transfer')
-                            <label>Reviewed study plan version<select name="plan_id" required><option value="{{ $registrationPlan->id }}">Version {{ $registrationPlan->version }}</option></select></label>
-                            <label>Attach the exported Excel or PDF plan<input type="file" name="registration_plan" accept=".pdf,.xlsx" required></label>
+                        @if($isCreditTransfer)
+                            <input type="hidden" name="plan_id" value="{{ $registrationPlan->id }}">
+                            @if(!$registrationPlan->publish_on_activation)
+                                <label>Attach the exported Excel or PDF plan<input type="file" name="registration_plan" accept=".pdf,.xlsx" required></label>
+                            @endif
                         @endif
                     </div>
                     <label class="wf-check"><input type="checkbox" name="registered" value="1" required> Official registration confirmed</label>

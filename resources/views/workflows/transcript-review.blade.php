@@ -18,7 +18,7 @@
     <button type="button" class="wf-button" data-extract-transcript>Extract transcript rows</button>
     <p class="wf-meta" role="status" data-transcript-status></p>
     <div data-transcript-results hidden>
-        <ul class="transcript-rows" role="list" data-transcript-rows></ul>
+        <ul class="transcript-rows module-pills" role="list" data-transcript-rows></ul>
         <label class="wf-check"><input type="checkbox" data-confirm-transcript> I checked the selected values against the transcript.</label>
         <button type="button" class="wf-button wf-primary" data-add-transcript disabled>Add selected modules to assessment</button>
     </div>

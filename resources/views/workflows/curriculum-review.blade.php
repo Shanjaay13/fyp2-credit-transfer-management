@@ -2,7 +2,7 @@
 @section('title','Review Curriculum Import')
 @section('content')
 <link rel="stylesheet" href="{{ asset('css/workflows.css') }}"><link rel="stylesheet" href="{{ asset('css/curriculum-planning.css') }}">
-<div class="workflow"><header class="wf-heading"><h1>Review curriculum extraction</h1><p>{{ $curriculum->original_name }} · import #{{ $curriculum->id }} · {{ ucfirst($curriculum->status) }}</p><div class="wf-actions"><a class="wf-button" href="{{ route('curricula.index') }}">All curricula</a><a class="wf-button" href="{{ route('curricula.download',$curriculum) }}">Download original</a></div></header>
+<div class="workflow"><header class="wf-heading"><h1>Review curriculum extraction</h1><p>{{ $curriculum->original_name }} · {{ ucfirst($curriculum->status) }}</p><div class="wf-actions"><a class="wf-button" href="{{ route('curricula.index') }}">All curricula</a><a class="wf-button" href="{{ route('curricula.download',$curriculum) }}">Download original</a></div></header>
 @include('workflows.errors')
 @if(str_ends_with(strtolower($curriculum->original_name), '.pdf'))
 <details class="wf-panel"><summary>Preview source PDF</summary><iframe title="Original curriculum PDF" src="{{ route('curricula.download', [$curriculum, 'preview'=>1]) }}" loading="lazy" style="width:100%;height:52vh;border:0"></iframe></details>

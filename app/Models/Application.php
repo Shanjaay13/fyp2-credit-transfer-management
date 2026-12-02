@@ -12,11 +12,14 @@ class Application extends Model
 {
     use SoftDeletes;
 
+    public const INTAKE_CASE_STATUSES = ['Registration only', 'Awaiting officer assignment',
+        'Awaiting officer reassignment', 'Awaiting PD assessment', 'Assessment reviewed'];
+
     protected $guarded = ['id'];
 
     protected function casts(): array
     {
-        return ['registered_at' => 'datetime', 'reviewed_at' => 'datetime', 'application_checklist' => 'array', 'assigned_at' => 'datetime', 'deadline' => 'date', 'payment_verified_at' => 'datetime'];
+        return ['automatic_plan_state' => 'array', 'registered_at' => 'datetime', 'reviewed_at' => 'datetime', 'application_checklist' => 'array', 'assigned_at' => 'datetime', 'deadline' => 'date', 'payment_verified_at' => 'datetime'];
     }
 
     public function publishedPersonalPlan(): ?PersonalStudyPlan
@@ -49,6 +52,27 @@ class Application extends Model
     public function hasCurrentAward(): bool
     {
         return (bool) $this->reviewedAssessment() && CreditAward::where('application_id', $this->id)->where('exemption_assessment_id', $this->reviewedAssessment()->id)->where('status', 'approved')->exists();
+    }
+
+    /** Caller holds the application lock. A returned or published plan remains an audit record. */
+    public function saveWorkingDraft(array $attributes): PersonalStudyPlan
+    {
+        $plans = $this->personalPlans()->whereNull('published_at')->whereIn('status', ['draft', 'approved']);
+        $working = (clone $plans)->latest('version')->first();
+        $attributes += ['status' => 'draft', 'approved_at' => null, 'approved_by' => null,
+            'publish_on_activation' => false, 'review_note' => null];
+        if ($working && ! $working->reviewNotes()->exists()) {
+            (clone $plans)->whereKeyNot($working->id)->update(['status' => 'superseded']);
+            $working->update($attributes);
+
+            return $working;
+        }
+
+        $plans->update(['status' => 'superseded']);
+
+        return $this->personalPlans()->create($attributes + [
+            'version' => ($this->personalPlans()->max('version') ?? 0) + 1,
+        ]);
     }
 
     public function lastApprovedPersonalPlan(): ?PersonalStudyPlan
@@ -129,13 +153,20 @@ class Application extends Model
         return ['application_checklist' => '1.0 Application checklist', 'registration' => '1.1 Application form', 'payment' => 'Payment evidence', 'transcript' => 'Official transcript', 'credit_transfer' => 'Credit transfer / exemption form', 'syllabus' => 'Module outlines / syllabus', 'supporting' => 'Other application evidence'][$kind] ?? ucfirst(str_replace('_', ' ', $kind));
     }
 
-    public function handoffFingerprint(): string
+    public function handoffFingerprint(bool $bindApplicant = false): string
     {
         if (DB::table('case_assignments')->where('application_id', $this->id)->exists()) {
             $documents = $this->documents()->whereIn('kind', ['credit_transfer', 'transcript', 'syllabus', 'supporting'])
                 ->orderBy('kind')->orderBy('id')->get(['id', 'kind'])->toArray();
 
-            return hash('sha256', json_encode([$documents, $this->assigned_pic_id]));
+            $inputs = [$documents, $this->assigned_pic_id];
+            if ($bindApplicant || str_starts_with((string) $this->handoff_fingerprint, 'v2:')) {
+                $inputs[] = [$this->name, $this->program_code, $this->intake, $this->intake_type];
+
+                return 'v2:'.substr(hash('sha256', json_encode($inputs)), 0, 61);
+            }
+
+            return hash('sha256', json_encode($inputs));
         }
         $documents = $this->documents()->orderBy('kind')->orderBy('id')->get(['id', 'kind', 'verified_by', 'verified_at'])->toArray();
 
@@ -145,6 +176,21 @@ class Application extends Model
     public function handoffIsCurrent(): bool
     {
         return $this->assigned_pic_id && $this->assigned_at && $this->handoff_fingerprint && (DB::table('case_assignments')->where('application_id', $this->id)->exists() || ! $this->handoffRequirements()) && hash_equals($this->handoff_fingerprint, $this->handoffFingerprint());
+    }
+
+    public function assignmentIsCurrent(): bool
+    {
+        return $this->picAssignmentLabel() === 'Assigned'
+            && ($this->student_type !== 'Credit Transfer' || $this->handoffIsCurrent());
+    }
+
+    public function picAssignmentLabel(): string
+    {
+        return match (true) {
+            ! $this->assigned_pic_id => 'Unassigned',
+            ! $this->assigned_at || ! $this->pic?->isPD() => 'Reassignment required',
+            default => 'Assigned',
+        };
     }
 
     public function suspendHandoff(): void
@@ -159,9 +205,29 @@ class Application extends Model
         return $this->assessments()->where('status', 'reviewed')->where('reviewer_id', $this->assigned_pic_id)->where('handoff_fingerprint', $this->handoff_fingerprint)->latest('id')->first();
     }
 
+    public function preparedAssessment(): ?ExemptionAssessment
+    {
+        $latest = $this->assessments()->where('handoff_fingerprint', $this->handoff_fingerprint)->latest('id')->first();
+
+        return $latest?->automatically_prepared && $latest->status === 'draft' ? $latest : null;
+    }
+
     public function assessmentIsReviewed(): bool
     {
         return $this->handoffIsCurrent() && $this->reviewedAssessment()?->status === 'reviewed';
+    }
+
+    public function intakeCaseStatusLabel(): string
+    {
+        if ($this->student_type !== 'Credit Transfer') {
+            return 'Registration only';
+        }
+
+        if (! $this->handoffIsCurrent()) {
+            return $this->assigned_pic_id ? 'Awaiting officer reassignment' : 'Awaiting officer assignment';
+        }
+
+        return $this->reviewedAssessment() ? 'Assessment reviewed' : 'Awaiting PD assessment';
     }
 
     public function outstanding(): array

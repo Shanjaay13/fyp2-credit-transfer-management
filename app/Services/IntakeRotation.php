@@ -64,7 +64,7 @@ class IntakeRotation
         return StudyPlan::with('modules')->where('program_code', $programme)
             ->where('publication_status', 'published')->where('is_active', true)
             ->where(fn ($query) => $query->where('admission_intake', $cohort)->orWhereNull('admission_intake'))
-            ->latest('year')->latest('id')->get()
+            ->latest('updated_at')->latest('id')->get()
             ->filter(fn (StudyPlan $plan) => $plan->matchesAdmission($cohort, $term));
     }
 }

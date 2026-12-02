@@ -166,3 +166,49 @@ body.portal .aside-sidebar .sidebar-nav .admin-nav-group{margin:14px 0!important
 }
 .portal .sidebar-plo-check:hover { background: #eaf4ef; }
 .portal.sidebar-collapsed .sidebar-plo-status { display: none; }
+
+/* Editable form groups share a single reading order across role workspaces. */
+.portal #case-documents,
+.portal #case-assignment {
+    scroll-margin-top: 96px;
+}
+
+.portal :is(.form-field-stack, form.wf-filters, form.ar-search, form.admin-audit-filters) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+    gap: 16px;
+}
+
+.portal form :is(.wf-grid, .grid.grid-2):has(:is(input, select, textarea)),
+.portal .workflow .transcript-fields {
+    grid-template-columns: minmax(0, 1fr);
+}
+
+.portal :is(form.wf-filters, form.ar-search, form.admin-audit-filters, .dashboard-filters),
+.portal .workflow form .wf-grid:has(:is(input, select, textarea)),
+.portal .workflow .transcript-fields {
+    width: 100%;
+    max-width: 34rem;
+}
+
+.portal .role-workspace :is(.audit-filters, .report-filters) > .wf-button {
+    margin-top: 0;
+}
+
+.portal :is(form.wf-filters, form.ar-search, form.admin-audit-filters, .dashboard-filters) > :is(button, a) {
+    justify-self: start;
+}
+
+.portal .dashboard-filters > :is(input:not([type="hidden"]), select),
+.portal .dashboard-filters #admissions-search-input {
+    box-sizing: border-box;
+    width: 100% !important;
+    max-width: none !important;
+}
+
+
+.portal .workflow form .wf-grid.queue-filter-fields {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+    max-width: none;
+}

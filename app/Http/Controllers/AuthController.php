@@ -72,6 +72,12 @@ class AuthController extends Controller
                 return redirect()->route('plo');
             }
 
+            if ($user->isDeanPD()) {
+                $request->session()->forget('url.intended');
+
+                return redirect()->route('dashboard');
+            }
+
             // Sanitize intended URL: Never redirect to JSON/API endpoints or mismatching role dashboards
             $intended = session()->get('url.intended');
             if ($intended) {
@@ -85,8 +91,6 @@ class AuthController extends Controller
                 if ($user->isStudent() && (str_contains($intended, '/admin') || str_contains($intended, '/pd') || str_contains($intended, '/officer') || str_contains($intended, '/dean') || str_contains($intended, '/lecturer'))) {
                     $roleMismatch = true;
                 } elseif ($user->isLecturer() && (str_contains($intended, '/admin') || str_contains($intended, '/pd') || str_contains($intended, '/officer') || str_contains($intended, '/dean') || str_contains($intended, '/student'))) {
-                    $roleMismatch = true;
-                } elseif ($user->isDeanPD() && (str_contains($intended, '/admin') || str_contains($intended, '/officer') || str_contains($intended, '/student') || str_contains($intended, '/lecturer'))) {
                     $roleMismatch = true;
                 } elseif ($user->isAdmin() && str_contains($intended, '/student')) {
                     $roleMismatch = true;

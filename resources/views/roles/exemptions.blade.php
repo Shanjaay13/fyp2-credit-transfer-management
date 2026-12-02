@@ -6,7 +6,7 @@
     <header class="wf-heading"><h1>Assigned transfer cases</h1></header>
     <section class="wf-panel">
         <form method="GET" action="{{ route('exemptions.index') }}" class="queue-filters">
-            <div class="wf-grid plan-generation-fields">
+            <div class="wf-grid queue-filter-fields">
                 <label>Student name<input name="name" type="search" maxlength="120" value="{{ $filters['name'] ?? '' }}"></label>
                 @foreach(['programme' => 'Programme', 'level' => 'Programme level', 'intake' => 'Admission intake', 'track' => 'Intake group'] as $key => $label)
                     <label>{{ $label }}<select name="{{ $key }}"><option value="">All</option>
@@ -26,7 +26,7 @@
         <div class="wf-scroll"><table class="wf-table">
         <thead><tr><th>Student</th><th>Case reference</th><th>Programme</th><th>Intake</th><th>Date added</th><th>Next action</th></tr></thead>
         <tbody>@forelse($applications as $case)
-            <tr><td><a href="{{ route('exemptions.show', $case) }}">{{ $case->name }}</a></td><td>{{ $case->reference }}</td>
+            <tr><td><a href="{{ $case->automatic_plan_state && $case->handoffIsCurrent() && in_array($case->automatic_plan_state['status'], ['ready', 'approved'], true) ? route('personal-plans.index', $case) : route('exemptions.show', $case) }}">{{ $case->name }}</a></td><td>{{ $case->reference }}</td>
                 <td>{{ $case->program_code }}</td><td>{{ $case->intake }} · {{ $case->intake_type }}</td>
                 <td>{{ $case->created_at?->format('d M Y') ?? '—' }}</td>
                 <td><a href="{{ $actions[$case->id]['url'] }}">{{ $actions[$case->id]['label'] }}</a></td></tr>

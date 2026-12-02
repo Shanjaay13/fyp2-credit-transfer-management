@@ -22,15 +22,16 @@ class StudyPlanMatrix
         return array_chunk($semesters, 3);
     }
 
-    public static function years(array $proposal): array
+    public static function years(array $proposal, array $availableTerms = []): array
     {
         $scheduled = collect($proposal['allocations'] ?? [])->groupBy('term')->sortKeys();
         if ($scheduled->isEmpty()) {
             return [];
         }
 
-        $start = min($proposal['start'] ?? $scheduled->keys()->first(), $scheduled->keys()->first());
-        $last = $scheduled->keys()->last();
+        $requestedTerms = $scheduled->keys()->merge($availableTerms)->unique()->sort()->values();
+        $start = min($proposal['start'] ?? $requestedTerms->first(), $requestedTerms->first());
+        $last = $requestedTerms->last();
         $cursor = CarbonImmutable::createFromFormat('!Y-m', $start);
         $terms = [];
         while ($cursor->format('Y-m') <= $last) {
@@ -39,8 +40,8 @@ class StudyPlanMatrix
         }
         // Older plans can use a different teaching calendar.
         $slots = max(9, (int) ceil(count($terms) / 3) * 3);
-        if ($scheduled->keys()->diff($terms)->isNotEmpty()) {
-            $terms = $scheduled->keys()->all();
+        if ($requestedTerms->diff($terms)->isNotEmpty()) {
+            $terms = $requestedTerms->all();
             $slots = max(9, (int) ceil(count($terms) / 3) * 3);
         } else {
             while (count($terms) < $slots) {
@@ -56,7 +57,7 @@ class StudyPlanMatrix
             if ($term) {
                 $label .= ' ('.CarbonImmutable::createFromFormat('!Y-m', $term)->format('M-y').')';
             }
-            $semesters[] = ['label' => $label, 'rows' => $rows->all(), 'credits' => $rows->sum('credits')];
+            $semesters[] = ['label' => $label, 'term' => $term, 'rows' => $rows->all(), 'credits' => $rows->sum('credits')];
         }
 
         return array_chunk($semesters, 3);
@@ -75,12 +76,12 @@ class StudyPlanMatrix
         return $label;
     }
 
-    public static function write($file, array $proposal): void
+    public static function write($file, array $proposal, bool $scheduleOnly = false): void
     {
         foreach (self::years($proposal) as $year => $semesters) {
             $headings = ['Year '.($year + 1)];
             foreach ($semesters as $semester) {
-                array_push($headings, $semester['label'], 'Credit');
+                array_push($headings, $semester['label'], $scheduleOnly ? 'Credit hours' : 'Credit');
             }
             fputcsv($file, $headings, ',', '"', '');
             $rowCount = max(array_map(fn ($semester) => count($semester['rows']), $semesters));
@@ -88,7 +89,11 @@ class StudyPlanMatrix
                 $cells = [''];
                 foreach ($semesters as $semester) {
                     $row = $semester['rows'][$index] ?? null;
-                    array_push($cells, $row ? self::moduleLabel($row) : '', $row['credits'] ?? '');
+                    $label = '';
+                    if ($row) {
+                        $label = $scheduleOnly ? $row['code'].' · '.$row['name'] : self::moduleLabel($row);
+                    }
+                    array_push($cells, $label, $row['credits'] ?? '');
                 }
                 fputcsv($file, $cells, ',', '"', '');
             }
@@ -97,6 +102,14 @@ class StudyPlanMatrix
                 array_push($totals, 'Semester total', $semester['credits']);
             }
             fputcsv($file, $totals, ',', '"', '');
+            if ($scheduleOnly) {
+                fputcsv($file, [''], ',', '"', '');
+            }
+        }
+        if ($scheduleOnly) {
+            fputcsv($file, ['Total scheduled credits', collect($proposal['allocations'] ?? [])->sum('credits')], ',', '"', '');
+
+            return;
         }
         fputcsv($file, ['Scheduled credits', $proposal['scheduled_credits'] ?? 0], ',', '"', '');
         if (! empty($proposal['exempted'])) {

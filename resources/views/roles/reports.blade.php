@@ -15,23 +15,39 @@
 @endif
 @if($print && $study)
 @forelse($records as $student)
-@php($summary = $progress->for($student))
+@php
+    $summary = $progress->for($student);
+@endphp
 <article class="wf-panel student-print"><h2>{{ $student->name }} · {{ $student->student_id }}</h2><p>{{ $student->program_code }} · {{ $student->intake_semester }} · {{ $summary['status'] }}</p>
-@if($summary['personal']) @include('roles.term-matrix', ['matrixProposal' => $summary['personal']->proposal, 'matrixName' => $student->name])
-@else<p>Individual study plan unpublished.</p>@endif</article>
+@if($summary['personal']) @include('roles.term-matrix', ['matrixProposal' => $summary['personal']->proposal, 'matrixName' => $student->name, 'matrixPlanType' => 'personal'])
+@elseif($student->student_type === 'Credit Transfer')<p>Individual study plan unpublished.</p>@endif</article>
 @empty<p>No students match these filters.</p>@endforelse
 @else
-<section class="wf-panel"><div class="wf-scroll"><table class="wf-table"><thead><tr><th>Student</th><th>Student ID</th><th>Programme</th><th>Intake</th>
+@php
+    $categories = \App\Http\Controllers\IntakeCaseController::CATEGORIES;
+    $groups = $study ? collect($records->items())->groupBy(fn ($student) => $student->student_type ?: 'Normal') : collect(['' => $records]);
+    if ($groups->isEmpty()) {
+        $groups = collect(['' => collect()]);
+    }
+@endphp
+@foreach($groups as $category => $studentsInGroup)
+<section class="wf-panel @if($category) student-plan-group @endif">
+@if($category)<h2>{{ $categories[$category] ?? $category }}</h2>@endif
+<div class="wf-scroll"><table class="wf-table"><thead><tr><th>Student</th><th>Student ID</th><th>Programme</th><th>Intake</th>
 @if(!$study)<th>University credits</th><th>Transfer credits</th><th>Completed total</th><th>Remaining</th>@endif
 <th>Plan status</th></tr></thead><tbody>
-@forelse($records as $student)
-@php($summary=$progress->for($student))
+@forelse($studentsInGroup as $student)
+@php
+    $summary = $progress->for($student);
+@endphp
 <tr><td>@if($print){{ $student->name }}@else<a href="{{ route('portal.reports.student', $student) }}">{{ $student->name }}</a>@endif</td>
 <td>{{ $student->student_id }}</td><td>{{ $student->program_code }}</td><td>{{ $student->intake_semester }}</td>
 @if(!$study)<td>{{ $summary['earned'] }}</td><td>{{ $summary['transferred'] }}</td><td>{{ $summary['counted'] }}</td><td>{{ $summary['remaining'] }}</td>@endif
 <td>{{ $summary['status'] }}</td></tr>
 @empty<tr><td colspan="{{ $study ? 5 : 9 }}">No students match these filters.</td></tr>@endforelse
-</tbody></table></div>@unless($print){{ $records->links() }}@endunless</section>
+</tbody></table></div></section>
+@endforeach
+@unless($print){{ $records->links() }}@endunless
 @endif
 </div>
 @endsection

@@ -25,6 +25,12 @@ class ExemptionTemplateReader
                     && mb_convert_case($normal($applicant), MB_CASE_FOLD) !== mb_convert_case($normal($value), MB_CASE_FOLD)) {
                     throw ValidationException::withMessages(['document_id' => 'The name on the exemption form differs from this case. Check the applicant and upload the correct form.']);
                 }
+                if ($value !== '' && in_array($label, ["applicant's name", 'applicant name', 'name of applicant'], true)) {
+                    $fields['applicant_present'] = true;
+                }
+                if (in_array($label, ['grading scale', 'original grading scale'], true) && $value !== '' && mb_strlen($value) <= 100) {
+                    $fields['source_scale'] = $value;
+                }
                 if ($label === 'receiving programme code') {
                     $programme = strtoupper($value);
                     if ($programme !== '' && $programme !== strtoupper($plan->program_code)) {

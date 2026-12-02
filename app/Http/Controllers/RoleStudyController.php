@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers;
 
+use App\Jobs\PrepareTransferStudyPlan;
+
 use App\Models\AuditLog;
 use App\Models\IntakeCohort;
 use App\Models\Module;
@@ -16,10 +18,10 @@ use App\Services\PlanGovernance;
 use App\Services\StudentPlanProgress;
 use App\Services\StudentPerformance;
 use App\Services\StudyPlanComparison;
+use App\Services\StudyPlanReviewReasons;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Contracts\Encryption\DecryptException;
-use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
@@ -60,7 +62,37 @@ class RoleStudyController extends Controller
         return view('roles.template', ['template' => $template, 'intakes' => IntakeCohort::latest('year')->get(),
             'classifications' => MqaClassification::orderBy('name')->get(),
             'modules' => $this->availableModules($template),
-            'editor' => User::withTrashed()->find($template->updated_by)]);
+            'editor' => User::withTrashed()->find($template->updated_by),
+            'mappingEvidence' => DB::table('module_mapping_evidence')
+                ->where('study_plan_id', $template->id)->get()->keyBy('module_id')]);
+    }
+
+    public function saveMappingEvidence(Request $request, StudyPlan $template, Module $module)
+    {
+        abort_unless($request->user()->isDean(), 403);
+        $this->check($request, $template);
+        $data = $request->validateWithBag('mappingEvidence', [
+            'outline' => 'nullable|required_without:learning_outcomes|string|max:4000',
+            'learning_outcomes' => 'nullable|required_without:outline|string|max:4000',
+            'source_reference' => 'required|string|max:255',
+        ]);
+
+        DB::transaction(function () use ($request, $template, $module, $data) {
+            $plan = StudyPlan::lockForUpdate()->findOrFail($template->id);
+            $this->check($request, $plan);
+            $plan->modules()->findOrFail($module->id);
+            DB::table('module_mapping_evidence')->upsert([[
+                'study_plan_id' => $plan->id, 'module_id' => $module->id,
+                'outline' => $data['outline'] ?? null, 'learning_outcomes' => $data['learning_outcomes'] ?? null,
+                'source_reference' => $data['source_reference'], 'updated_by' => $request->user()->id,
+                'created_at' => now(), 'updated_at' => now(),
+            ]], ['study_plan_id', 'module_id'], ['outline', 'learning_outcomes', 'source_reference', 'updated_by', 'updated_at']);
+            AuditLog::log($request->user()->id, 'Module matching evidence updated',
+                'Study plan #'.$plan->id.', module '.$module->module_code);
+        });
+
+        return redirect()->route('portal.templates.show', [$template, 'evidence' => $module->id])
+            ->withFragment('module-evidence-'.$module->id)->with('success', 'Module matching evidence saved.');
     }
 
     public function placeModule(Request $request, StudyPlan $template)
@@ -272,6 +304,8 @@ class RoleStudyController extends Controller
             }
             AuditLog::log($request->user()->id, $publish ? 'Intake study plan published' : 'Intake study plan archived', 'Study plan #'.$plan->id);
         });
+        PrepareTransferStudyPlan::refreshProgrammesAfterResponse([$template->program_code], $request->user()->id);
+
         return redirect()->route('portal.templates')->with('success', $publish ? 'Default plan published.' : 'Template archived.');
     }
 
@@ -286,6 +320,8 @@ class RoleStudyController extends Controller
             ->when($filters['student_id'] ?? null, fn ($q, $value) => $q->whereLike('student_id', "%{$value}%"))
             ->when($filters['programme'] ?? null, fn ($q, $value) => $q->where('program_code', $value))
             ->when($filters['intake'] ?? null, fn ($q, $value) => $q->where('intake_semester', $value))
+            ->when($study, fn ($q) => $q->orderByRaw("CASE WHEN student_type IS NULL OR student_type = '' OR student_type = 'Normal' THEN 0 WHEN student_type = 'Credit Transfer' THEN 1 WHEN student_type = 'Exchange' THEN 2 WHEN student_type = 'International' THEN 3 ELSE 4 END")
+                ->orderByRaw("CASE WHEN student_type IS NULL OR student_type = '' THEN 'Normal' ELSE student_type END"))
             ->orderBy('name')->orderBy('id');
         $title = $study ? 'Student Study Plan Master List' : 'Student Credit Completion Master List';
         $singleStudent = null;
@@ -320,15 +356,14 @@ class RoleStudyController extends Controller
         abort_unless($student->isStudent() && AcademicScope::includes($request->user(), (string) $student->program_code), 404);
         AuditLog::log($request->user()->id, 'Restricted student progress opened', 'Student #'.$student->id);
         $summary = $progress->for($student);
-        $history = $summary['case']?->personalPlans()->whereNotNull('published_at')->latest('version')->get() ?? collect();
-        return $this->studyView($request, $student, $summary, $history, 'personal');
+        return $this->studyView($request, $student, $summary, 'personal');
     }
 
     public function student(Request $request, StudentPlanProgress $progress)
     {
         $student = $request->user();
         $initial = $request->routeIs('student-personal-plan') ? 'personal' : 'default';
-        return $this->studyView($request, $student, $progress->for($student), collect(), $initial);
+        return $this->studyView($request, $student, $progress->for($student), $initial);
     }
 
     public function dashboard(Request $request, StudentPlanProgress $progress, StudentPerformance $performance)
@@ -343,7 +378,7 @@ class RoleStudyController extends Controller
             ->header('Cache-Control', 'private, no-store');
     }
 
-    private function studyView(Request $request, User $student, array $summary, Collection $history, string $initial)
+    private function studyView(Request $request, User $student, array $summary, string $initial)
     {
         $canCompare = $student->student_type === 'Credit Transfer' || (bool) $summary['personal'];
         $mode = $request->query('plan', $initial);
@@ -353,12 +388,15 @@ class RoleStudyController extends Controller
             $mode = $initial;
         }
 
-        $changes = $mode === 'changes' && $summary['personal'] && $summary['default']
+        $changes = $mode === 'changes' && $summary['personal']
             ? app(StudyPlanComparison::class)->for(
                 $summary['default'], app(IntakeRotation::class)->cohortTerm((string) $student->intake_semester), $summary['personal'])
             : null;
 
-        return view('roles.student-study', compact('student', 'summary', 'history', 'mode', 'canCompare', 'changes'));
+        $reviewIssues = $mode !== 'default' && $summary['personal'] && $summary['case']
+            ? app(StudyPlanReviewReasons::class)->for($summary['case'], $summary['personal']) : [];
+
+        return view('roles.student-study', compact('student', 'summary', 'mode', 'canCompare', 'changes', 'reviewIssues'));
     }
 
     public function rules(Request $request, Program $programme)
@@ -384,6 +422,7 @@ class RoleStudyController extends Controller
             'external_prerequisites' => $request->boolean('external_prerequisites'), 'minimum_prior_credits' => $minimums, 'special_rules' => $data['special_rules'] ?? null,
         ]])->save();
         AuditLog::log($request->user()->id, 'Programme planning rules updated', 'Programme '.$programme->code);
+        PrepareTransferStudyPlan::refreshProgrammesAfterResponse([$programme->code], $request->user()->id);
         return back()->with('success', 'Planning rules saved.');
     }
 

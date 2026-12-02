@@ -38,9 +38,11 @@ class AcademicExport
         $inMatrix = false;
         while (($row = fgetcsv($stream, 0, ',', '"', '')) !== false) {
             $rowNo++;
-            $semesterHeader = count($row) === 7 && ($row[2] ?? null) === 'Credit' && str_starts_with($row[0], 'Year ');
+            $semesterHeader = count($row) === 7 && in_array($row[2] ?? null, ['Credit', 'Credit hours'], true)
+                && str_starts_with($row[0], 'Year ');
             $inMatrix = $semesterHeader || ($inMatrix && $row[0] === '');
             $semesterTotal = $inMatrix && ($row[1] ?? null) === 'Semester total';
+            $scheduleTotal = count($row) === 2 && $row[0] === 'Total scheduled credits';
             $sheet .= '<row r="'.$rowNo.'">';
             foreach ($row as $index => $value) {
                 $column = '';
@@ -48,8 +50,8 @@ class AcademicExport
                     $column = chr(65 + ($n - 1) % 26).$column;
                 }
                 // Inline strings cannot execute spreadsheet formulas from student names.
-                $credit = $inMatrix && $index > 0 && $index % 2 === 0;
-                $style = $semesterHeader ? 2 : ($semesterTotal && $credit ? 3 : ($rowNo === 1 || $semesterTotal ? 1 : 0));
+                $credit = ($inMatrix && $index > 0 && $index % 2 === 0) || ($scheduleTotal && $index === 1);
+                $style = $semesterHeader ? 2 : (($semesterTotal || $scheduleTotal) && $credit ? 3 : ($rowNo === 1 || $semesterTotal || $scheduleTotal ? 1 : 0));
                 if ($credit && is_numeric($value)) {
                     $sheet .= '<c r="'.$column.$rowNo.'" s="'.$style.'"><v>'.(float) $value.'</v></c>';
                 } else {

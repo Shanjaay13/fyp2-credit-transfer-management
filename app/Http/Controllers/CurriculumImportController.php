@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers;
 
+use App\Jobs\PrepareTransferStudyPlan;
+
 use App\Models\CurriculumImport;
 use App\Models\MqaClassification;
 use App\Models\Program;
@@ -145,6 +147,9 @@ class CurriculumImportController extends Controller
         }
         unset($track);
         $parser->confirm($curriculum, $d['tracks'], $r->user()->id, $d['review_note']);
+        $programmes = collect($d['tracks'])->filter(fn ($track) => is_array($track) && ! empty($track['enabled']))
+            ->map(fn ($track) => strtoupper(trim($track['program_code'] ?? '')))->filter()->unique()->values()->all();
+        PrepareTransferStudyPlan::refreshProgrammesAfterResponse($programmes, $r->user()->id);
 
         return redirect()->route('curricula.show', $curriculum)->with('success', $curriculum->target_study_plan_id ? 'Reviewed modules added to the selected draft. Existing module allocations were preserved.' : 'Curriculum tracks and confirmed semester offerings saved as a new version.');
     }

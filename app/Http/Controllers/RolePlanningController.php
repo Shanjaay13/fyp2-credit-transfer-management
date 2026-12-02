@@ -12,15 +12,21 @@ use App\Models\Program;
 use App\Models\StudentPlanChangeRequest;
 use App\Services\AcademicExport;
 use App\Services\AcademicScope;
+use App\Services\Academic\Eligibility;
 use App\Services\IntakeRotation;
 use App\Services\PersonalStudyPlanner;
 use App\Services\PortalPlanningSnapshot;
 use App\Services\StudyPlanComparison;
+use App\Services\StudyPlanInsights;
+use App\Services\StudyPlanPublication;
+use App\Services\StudyPlanReviewReasons;
 use App\Services\StudyPlanBlockers;
-use App\Services\StudyPlanRevisionComparison;
+use App\Services\TransferReviewQueue;
 use App\Services\TermCreditLimits;
+use App\Support\StudyPlanMatrix;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -32,50 +38,46 @@ class RolePlanningController extends Controller
     {
         $user = $request->user();
         if (! $application) {
-            $cases = Application::where('student_type', 'Credit Transfer')
-                ->whereIn('program_code', AcademicScope::programmes($user)->select('code'))
-                ->where(fn ($q) => $q->whereNull('user_id')->orWhereHas('student'))
-                ->when($user->isPD(), fn ($q) => $q->where('assigned_pic_id', $user->id))
-                ->whereHas('assessments', fn ($q) => $q->where('status', 'reviewed'))->latest('id');
-            $affected = (clone $cases)->whereHas('personalPlans', fn ($q) => $q->whereNotNull('published_at'))->cursor()
-                ->filter(fn ($case) => ! $case->personalPlanMatches($case->publishedPersonalPlan()))->count();
-            $cases = $cases->withCount(['planReviewNotes as open_notes_count' => fn ($query) => $query->whereNull('resolved_at')])->paginate(20);
-            return view('roles.planning-queue', compact('cases', 'affected'));
+            $items = app(TransferReviewQueue::class)->planning($user);
+            $affected = $items->where('affected', true)->count();
+            $reviewCount = $items->whereNotNull('priority')->count();
+            $reviewOnly = $request->boolean('review');
+            if ($reviewOnly) {
+                $items = $items->whereNotNull('priority');
+            }
+            $page = LengthAwarePaginator::resolveCurrentPage();
+            $cases = (new LengthAwarePaginator($items->forPage($page, 20)->values(), $items->count(), 20, $page,
+                ['path' => $request->url()]))->withQueryString();
+
+            return response()->view('roles.planning-queue', compact('cases', 'affected', 'reviewOnly', 'reviewCount'))
+                ->header('Cache-Control', 'private, no-store');
         }
         $this->access($request, $application);
         $plans = $application->personalPlans()->latest('version')->get();
+        $currentPlan = $this->workspacePlan($plans);
         $notes = $this->reviewNotes($application);
         $assessment = $application->reviewedAssessment();
         $rotation = app(IntakeRotation::class);
         $earliestTerm = $rotation->cohortTerm($application->intake);
-        $selectedComparison = $plans->first(fn ($plan) => (string) $plan->id === $request->query('compare'));
-        $default = $selectedComparison ? ($application->student?->studyPlan
-            ?? $rotation->template($application->program_code, $application->intake, Str::after($application->intake_type, 'Intake '))) : null;
-        $changes = $default ? app(StudyPlanComparison::class)->for($default, $earliestTerm, $selectedComparison) : null;
-        $older = null;
-        $revision = null;
-        $revisionChanges = null;
-        $offeringNames = [];
-        if ($request->filled('revision')) {
-            $versions = $request->validate(['revision' => 'required|integer|min:1', 'against' => 'nullable|integer|min:1']);
-            $revision = $plans->firstWhere('version', (int) $versions['revision']);
-            abort_unless($revision, 404);
-            $earlier = $plans->where('version', '<', $revision->version);
-            $older = isset($versions['against']) ? $earlier->firstWhere('version', (int) $versions['against']) : $earlier->first();
-            abort_unless($older, 404);
-            $revisionChanges = app(StudyPlanRevisionComparison::class)->for($older, $revision);
-            $ids = collect($revisionChanges['modules'])->flatMap(fn ($module) => [$module['from']['track'], $module['to']['track']])
-                ->filter(fn ($id) => ctype_digit((string) $id))->unique();
-            $offeringNames = StudyPlan::withTrashed()->whereIn('id', $ids)->get()->keyBy('id')
-                ->map(fn ($template) => $template->program_code.' · '.$template->track)->all();
-        }
+        $displayPlan = $currentPlan;
+        $showComparison = $displayPlan && $request->filled('compare');
+        $default = $showComparison ? ($rotation->template($application->program_code, $application->intake,
+            Str::after($application->intake_type, 'Intake ')) ?? $application->student?->studyPlan) : null;
+        $changes = $showComparison ? app(StudyPlanComparison::class)->for($default, $earliestTerm, $displayPlan) : null;
 
         $programme = Program::where('code', $application->program_code)->firstOrFail();
         $rules = $programme->planning_rules ?? [];
         $creditLimit = app(TermCreditLimits::class)->forProgramme($programme);
         $approvedChanges = $this->approvedChanges($application);
-        return view('roles.planning', compact('application', 'assessment', 'plans', 'earliestTerm', 'selectedComparison', 'changes', 'notes', 'rules', 'creditLimit',
-            'older', 'revision', 'revisionChanges', 'offeringNames', 'approvedChanges'));
+        if ($displayPlan?->assessment?->automatically_prepared) {
+            $assessment = $displayPlan->assessment;
+        }
+
+        $published = $application->publishedPersonalPlan();
+        $planIssues = $displayPlan ? app(StudyPlanReviewReasons::class)->for($application, $displayPlan) : [];
+
+        return view('roles.planning', compact('application', 'assessment', 'currentPlan', 'displayPlan', 'earliestTerm',
+            'showComparison', 'changes', 'notes', 'rules', 'creditLimit', 'approvedChanges', 'published', 'planIssues'));
     }
 
     public function review(Request $request, Application $application, StudyPlanComparison $comparison)
@@ -83,25 +85,34 @@ class RolePlanningController extends Controller
         abort_unless($request->user()->isDean(), 403);
         $this->access($request, $application);
         $plans = $application->personalPlans()->latest('version')->get();
-        $query = $request->validate(['version' => 'nullable|integer']);
-        $plan = isset($query['version']) ? $plans->firstWhere('version', (int) $query['version'])
-            : ($plans->first(fn ($candidate) => in_array($candidate->status, ['draft', 'approved'], true) && $application->personalPlanMatches($candidate))
-                ?? $plans->first());
-        abort_if(isset($query['version']) && ! $plan, 404);
+        $plan = $this->workspacePlan($plans);
         $assessment = $plan?->assessment ?? $application->reviewedAssessment();
         $mappings = $assessment?->rows()->with('module')->get() ?? collect();
         $notes = $this->reviewNotes($application);
-        $current = $plan && $application->personalPlanMatches($plan);
+        $reviewIssues = $plan ? app(StudyPlanReviewReasons::class)->for($application, $plan) : [];
+        $current = $plan && ! $reviewIssues;
         $modules = $plan ? $this->reviewModules($plan, $mappings) : [];
         $documents = $application->handoffIsCurrent()
             ? $application->documents()->whereIn('kind', ['transcript', 'credit_transfer', 'syllabus', 'supporting'])->get() : collect();
         $rotation = app(IntakeRotation::class);
-        $default = $plan ? ($application->student?->studyPlan ?? $rotation->template(
-            $application->program_code, $application->intake, Str::after($application->intake_type, 'Intake '))) : null;
-        $changes = $default ? $comparison->for($default, $rotation->cohortTerm($application->intake), $plan) : null;
+        $default = $plan ? ($rotation->template(
+            $application->program_code, $application->intake, Str::after($application->intake_type, 'Intake ')) ?? $application->student?->studyPlan) : null;
+        $changes = $plan ? $comparison->for($default, $rotation->cohortTerm($application->intake), $plan) : null;
 
-        return response()->view('roles.plan-review', compact('application', 'plans', 'plan', 'assessment', 'mappings', 'notes', 'current', 'modules', 'documents', 'changes'))
+        return response()->view('roles.plan-review', compact('application', 'plan', 'assessment', 'mappings', 'notes', 'current', 'modules', 'documents', 'changes', 'reviewIssues'))
             ->header('Cache-Control', 'private, no-store');
+    }
+
+    public function insights(Request $request, Application $application, PersonalStudyPlan $plan, string $mode, StudyPlanInsights $insights)
+    {
+        $this->access($request, $application);
+        abort_if($mode === 'revision' && ! $request->user()->isDean(), 403);
+        abort_unless($plan->application_id === $application->id, 404);
+        $result = $insights->for($application, $plan, $mode);
+        AuditLog::log($request->user()->id, 'Study plan insight generated',
+            'Application #'.$application->id.', plan version '.$plan->version.', '.$mode);
+
+        return response()->json($result)->header('Cache-Control', 'private, no-store');
     }
 
     public function returnPlan(Request $request, Application $application, PersonalStudyPlan $plan)
@@ -129,7 +140,7 @@ class RolePlanningController extends Controller
             AuditLog::log($request->user()->id, 'Study plan returned for changes', 'Application #'.$case->id.', version '.$version->version.', review note #'.$note->id);
         });
 
-        return redirect()->route('personal-plans.review', [$application, 'version' => $plan->version])
+        return redirect()->route('personal-plans.review', $application)
             ->with('success', 'Module note sent to the Programme Director’s queue.');
     }
 
@@ -180,7 +191,7 @@ class RolePlanningController extends Controller
             DB::transaction(function () use ($request, $application, $planner, $data) {
                 $case = Application::lockForUpdate()->findOrFail($application->id);
                 $this->access($request, $case);
-                $assessment = $case->reviewedAssessment();
+                $assessment = $case->preparedAssessment() ?? $case->reviewedAssessment();
                 abort_unless($assessment, 422, 'The assigned PD must complete the transfer assessment.');
                 $snapshot = app(PortalPlanningSnapshot::class)->build($case, $assessment);
                 if ($snapshot['earliest_term'] && $data['start_term'] < $snapshot['earliest_term']) {
@@ -210,7 +221,7 @@ class RolePlanningController extends Controller
             }
             throw ValidationException::withMessages(['planning' => $error->getMessage()])->errorBag('generatePlan');
         }
-        return back()->with('success', 'A new draft was generated.');
+        return back()->with('success', 'The draft was generated with the current planning data.');
     }
 
     public function edit(Request $request, Application $application, PersonalStudyPlan $plan, PersonalStudyPlanner $planner)
@@ -219,36 +230,37 @@ class RolePlanningController extends Controller
         abort_unless($plan->application_id === $application->id, 404);
         $errorBag = 'placement'.$plan->id;
         $data = $request->validateWithBag($errorBag, ['term' => 'nullable|array|max:120', 'term.*' => 'required|date_format:Y-m',
-            'lock' => 'nullable|array|max:120', 'lock.*' => 'string|max:100', 'route' => 'nullable|string|max:100']);
+            'lock' => 'nullable|array|max:120', 'lock.*' => 'string|max:100']);
         try {
             $preview = DB::transaction(function () use ($request, $application, $plan, $planner, $data) {
                 $case = Application::lockForUpdate()->findOrFail($application->id);
                 $this->access($request, $case);
+                $current = $this->workspacePlan($case->personalPlans()->latest('version')->get());
+                abort_unless($current?->id === $plan->id, 422, 'A newer plan is available. Reopen it before editing.');
                 $snapshot = $this->currentInputs($case, $plan, $planner);
                 $proposal = $plan->proposal;
-                if (! empty($data['route'])) {
-                    abort_unless(isset($proposal['routes'][$data['route']]), 422, 'Select an available route.');
-                    $proposal['allocations'] = $proposal['routes'][$data['route']];
-                } else {
-                    $offered = collect($snapshot['confirmed']['tracks'])->flatMap(fn ($track) => collect($track['modules'])
-                        ->map(fn ($module) => $module + ['track' => $track['key']]));
-                    foreach ($proposal['allocations'] as &$row) {
-                        $term = $data['term'][$row['code']] ?? $row['term'];
-                        $offerings = $offered->where('code', $row['code']);
-                        $terms = $offerings->pluck('offerings')->flatten()->unique()->sort();
-                        if (! $terms->contains($term)) {
-                            $next = $terms->first(fn ($available) => $available >= $term);
-                            $label = $next && in_array($next, $snapshot['projected'][$row['code']] ?? [], true) ? ' (projected)' : ' (confirmed)';
-                            abort(422, $row['code'].' is not offered in '.$term.'. '.($next ? 'Next offering: '.$next.$label : 'No later offering in the calendar.'));
-                        }
-                        $tracks = $offerings->filter(fn ($module) => in_array($term, $module['offerings'], true))->pluck('track')->unique();
-                        $row['term'] = $term;
-                        $row['offering_tracks'] = $tracks->values()->all();
-                        $row['offering_track'] = $tracks->contains($proposal['track']) ? $proposal['track'] : $tracks->first();
-                        $row['reason'] = 'Placement checked against the offering calendar and programme rules.';
+                unset($proposal['recommended_route'], $proposal['routes'], $proposal['alternatives']);
+                $offered = collect($snapshot['confirmed']['tracks'])->flatMap(fn ($track) => collect($track['modules'])
+                    ->map(fn ($module) => $module + ['track' => $track['key']]));
+                foreach ($proposal['allocations'] as &$row) {
+                    $term = $data['term'][$row['code']] ?? $row['term'];
+                    $offerings = $offered->where('code', $row['code']);
+                    $terms = $offerings->pluck('offerings')->flatten()->unique()->sort();
+                    if (! $terms->contains($term)) {
+                        $next = $terms->first(fn ($available) => $available >= $term);
+                        $label = $next && in_array($next, $snapshot['projected'][$row['code']] ?? [], true) ? ' (projected)' : ' (confirmed)';
+                        abort(422, $row['code'].' is not offered in '.$term.'. '.($next ? 'Next offering: '.$next.$label : 'No later offering in the calendar.'));
                     }
-                    unset($row);
+                    if ($term === $row['term']) {
+                        continue;
+                    }
+                    $tracks = $offerings->filter(fn ($module) => in_array($term, $module['offerings'], true))->pluck('track')->unique();
+                    $row['term'] = $term;
+                    $row['offering_tracks'] = $tracks->values()->all();
+                    $row['offering_track'] = $tracks->contains($proposal['track']) ? $proposal['track'] : $tracks->first();
+                    $row['reason'] = 'Placement checked against the offering calendar and programme rules.';
                 }
+                unset($row);
                 $proposal['locked'] = array_intersect_key(array_column($proposal['allocations'], 'term', 'code'), array_flip($data['lock'] ?? []));
                 $proposal = $planner->annotate($snapshot, $proposal);
                 try {
@@ -276,8 +288,14 @@ class RolePlanningController extends Controller
                         'loads' => collect($proposal['allocations'])->groupBy('term')->map(fn ($rows) => $rows->sum('credits')),
                         'conditional' => collect($proposal['allocations'])->filter(fn ($row) => $row['conditional'])->map(fn ($row) => $row['code'].' requires '.implode(', ', $row['conditional']))->values()];
                 }
+                $oldTerms = array_column($plan->proposal['allocations'], 'term', 'code');
+                $newTerms = array_column($proposal['allocations'], 'term', 'code');
+                if ($oldTerms == $newTerms && ($plan->proposal['locked'] ?? []) == $proposal['locked']) {
+                    return 'No placement changes to save.';
+                }
                 $this->draft($request, $case, $plan->assessment, $snapshot, $proposal);
-                return null;
+
+                return 'Draft revision saved.';
             });
         } catch (ValidationException $error) {
             throw $error->errorBag($errorBag);
@@ -287,39 +305,71 @@ class RolePlanningController extends Controller
             }
             throw ValidationException::withMessages(['placement' => $error->getMessage()])->errorBag($errorBag);
         }
-        return $preview === null ? back()->with('success', 'Draft revision saved.') : response()->json($preview);
+        return is_array($preview) ? response()->json($preview)
+            : redirect()->route('personal-plans.index', $application)->withFragment('current-study-plan')->with('success', $preview);
     }
 
     public function decide(Request $request, Application $application, PersonalStudyPlan $plan, PersonalStudyPlanner $planner)
     {
         $this->access($request, $application);
         abort_unless($plan->application_id === $application->id, 404);
-        $data = $request->validate(['decision' => 'required|in:review,publish', 'review_note' => 'nullable|string|max:2000']);
-        abort_if($data['decision'] === 'publish' && ! $request->user()->can_publish_academic_data, 403);
+        $data = $request->validate(['decision' => 'required|in:review,publish,approve_release', 'review_note' => 'nullable|string|max:2000',
+            'review_fingerprint' => 'nullable|string|size:64', 'confirm_evidence' => 'sometimes|accepted', 'transfer_type' => 'nullable|in:horizontal,vertical']);
+        abort_if(in_array($data['decision'], ['publish', 'approve_release'], true) && ! $request->user()->can_publish_academic_data, 403);
         DB::transaction(function () use ($request, $application, $plan, $planner, $data) {
             $case = Application::lockForUpdate()->findOrFail($application->id);
             $this->access($request, $case);
             $version = PersonalStudyPlan::lockForUpdate()->findOrFail($plan->id);
+            if (isset($data['review_fingerprint']) && ! hash_equals($version->reviewFingerprint(), $data['review_fingerprint'])) {
+                throw ValidationException::withMessages(['decision' => 'The plan changed. Reopen it and review the latest placements before approving.']);
+            }
             if ($version->reviewNotes()->exists() || $case->planReviewNotes()->whereNull('resolved_at')->exists()) {
                 throw ValidationException::withMessages(['decision' => 'Address all Dean review notes and use the revised draft before reviewing or publishing.']);
             }
+            $current = $this->workspacePlan($case->personalPlans()->latest('version')->get());
+            abort_unless($current?->id === $version->id, 422, 'A newer plan is available. Reopen it before reviewing.');
             $snapshot = $this->currentInputs($case, $version, $planner);
             $planner->validate($snapshot, $version->proposal);
             abort_if($version->proposal['unallocated'], 422, 'Resolve every unallocated module before reviewing the final plan.');
-            if ($data['decision'] === 'review') {
-                abort_unless($version->status === 'draft', 422);
-                $case->personalPlans()->where('status', 'approved')->whereNull('published_at')->update(['status' => 'superseded']);
-                $version->update(['status' => 'approved', 'approved_by' => $request->user()->id, 'approved_at' => now(), 'review_note' => $data['review_note'] ?? null]);
-            } else {
-                abort_unless($version->status === 'approved' && ! $version->published_at && $case->registered_at && $case->student()->exists(), 422, 'Review the draft and activate the student before publishing.');
-                abort_if($case->publishedPersonalPlan()?->version > $version->version, 422, 'A newer version has already been published.');
-                $case->personalPlans()->whereNotNull('published_at')->where('status', 'approved')->update(['status' => 'superseded']);
-                $version->update(['published_at' => now()]);
+            if ($data['decision'] === 'publish') {
+                app(StudyPlanPublication::class)->release($case, $version, $request->user()->id);
+                return;
             }
-            AuditLog::log($request->user()->id, $data['decision'] === 'review' ? 'Individual study plan reviewed' : 'Individual study plan published',
-                'Application #'.$case->id.', plan version '.$version->version);
+
+            abort_unless($version->status === 'draft', 422, 'Choose the current draft for approval.');
+            $assessment = $version->assessment;
+            $release = $data['decision'] === 'approve_release';
+            if ($assessment->automatically_prepared && $assessment->status !== 'reviewed') {
+                if (!$release || empty($data['confirm_evidence'])) {
+                    throw ValidationException::withMessages(['confirm_evidence' => 'Confirm the official evidence and exemption recommendations before approving this route.']);
+                }
+                $policy = app(Eligibility::class)->policyFor($case);
+                $types = $policy?->rules['transfer_types'] ?? [];
+                $checks = ['recognition' => true, 'equivalence' => true, 'grade_scale' => true, 'source_status' => true,
+                    'transfer_type' => $data['transfer_type'] ?? (count($types) === 1 ? reset($types) : null)];
+                $checked = app(Eligibility::class)->check($assessment, $checks);
+                $assessment->update(['status' => 'reviewed', 'reviewed_at' => now(), 'exemptions_approved_at' => now(),
+                    'exemptions_approved_by' => $request->user()->id, 'approval_note' => 'Confirmed during review of the personalised study route.',
+                    'credit_policy_id' => $checked['id'], 'eligibility_checks' => $checks, 'policy_snapshot' => $checked]);
+                $case->update(['automatic_plan_state' => ['status' => 'approved', 'message' => 'The automatically prepared route was approved by academic staff.']]);
+                AuditLog::log($request->user()->id, 'Proposed transfer assessment approved',
+                    'Application #'.$case->id.', assessment #'.$assessment->id);
+            }
+
+            $case->personalPlans()->where('status', 'approved')->whereNull('published_at')->update(['status' => 'superseded']);
+            $version->update(['status' => 'approved', 'approved_by' => $request->user()->id, 'approved_at' => now(),
+                'review_note' => $data['review_note'] ?? null, 'publish_on_activation' => $release && !$case->registered_at]);
+            AuditLog::log($request->user()->id, 'Individual study plan reviewed', 'Application #'.$case->id.', plan version '.$version->version);
+            if ($release && $case->registered_at) {
+                app(StudyPlanPublication::class)->release($case, $version->fresh(), $request->user()->id);
+            }
         });
-        return back()->with('success', $data['decision'] === 'review' ? 'Plan reviewed and ready for registration.' : 'Plan published to the student.');
+        $plan->refresh();
+        return back()->with('success', match (true) {
+            $plan->published_at !== null => 'Plan published and student notified.',
+            $plan->publish_on_activation => 'Plan approved. It will publish and notify the student when registration is activated.',
+            default => 'Plan reviewed and ready for registration.',
+        });
     }
 
     public function impact(Request $request, PortalPlanningSnapshot $snapshots, PersonalStudyPlanner $planner)
@@ -371,31 +421,33 @@ class RolePlanningController extends Controller
 
     public function export(Request $request, Application $application, PersonalStudyPlan $plan)
     {
+        $schedule = $request->query('format') === 'xlsx' && $request->query('layout') === 'schedule';
         if ($request->user()->isOfficer()) {
             AcademicScope::officer($request->user(), 'activate');
-            abort_unless($plan->status === 'approved' || $plan->published_at, 404);
+            abort_unless($plan->status === 'approved' || $plan->published_at
+                || ($schedule && $plan->id === $application->registration_plan_id), 404);
             abort_if($application->user_id && ! $application->student()->exists(), 404);
         } else {
             $this->access($request, $application);
         }
         abort_unless($plan->application_id === $application->id, 404);
         AuditLog::log($request->user()->id, 'Study plan version exported', 'Application #'.$application->id.', plan version '.$plan->version);
-        $printTitle = \App\Support\StudentDownload::filename($application->name, 'Personalised Study Plan - Version '.$plan->version);
+        $printTitle = \App\Support\StudentDownload::filename($application->name, 'Personalised Study Plan');
         if ($request->query('format') !== 'xlsx') {
             return view('roles.plan-print', compact('application', 'plan', 'printTitle'));
         }
-        return AcademicExport::respond(function () use ($application, $plan) {
+        return AcademicExport::respond(function () use ($application, $plan, $schedule) {
             $out = fopen('php://output', 'w');
-            fputcsv($out, [$application->name, $application->reference, 'Version '.$plan->version], ',', '"', '');
-            \App\Support\StudyPlanMatrix::write($out, $plan->proposal);
+            fputcsv($out, [$application->name, $application->reference, $plan->published_at ? 'Published' : ucfirst($plan->status)], ',', '"', '');
+            StudyPlanMatrix::write($out, $plan->proposal, scheduleOnly: $schedule);
             fclose($out);
-        }, $printTitle.'.xlsx', [], [12, 36, 10, 36, 10, 36, 10]);
+        }, $printTitle.'.xlsx', [], $schedule ? [25, 40, 12, 40, 12, 40, 12] : [12, 36, 10, 36, 10, 36, 10]);
     }
 
     private function access(Request $request, Application $case): void
     {
         $user = $request->user();
-        abort_unless($user->isDeanPD() && AcademicScope::includes($user, $case->program_code)
+        abort_unless($case->student_type === 'Credit Transfer' && $user->isDeanPD() && AcademicScope::includes($user, $case->program_code)
             && ($user->isDean() || $case->assigned_pic_id === $user->id), 404);
         abort_if($case->user_id && ! $case->student()->exists(), 404);
     }
@@ -416,11 +468,17 @@ class RolePlanningController extends Controller
         return $snapshot;
     }
 
+    private function workspacePlan(\Illuminate\Support\Collection $plans): ?PersonalStudyPlan
+    {
+        return $plans->first(fn ($plan) => in_array($plan->status, ['draft', 'approved'], true))
+            ?? $plans->first(fn ($plan) => $plan->published_at !== null);
+    }
+
     private function draft(Request $request, Application $case, $assessment, array $snapshot, array $proposal): void
     {
-        $case->personalPlans()->where('status', 'draft')->update(['status' => 'superseded']);
-        $version = $case->personalPlans()->create(['exemption_assessment_id' => $assessment->id,
-            'curriculum_import_id' => $assessment->plan?->curriculum_import_id, 'version' => ($case->personalPlans()->max('version') ?? 0) + 1,
+        $proposal['prepared_from_uploads'] = false;
+        $version = $case->saveWorkingDraft(['exemption_assessment_id' => $assessment->id,
+            'curriculum_import_id' => $assessment->plan?->curriculum_import_id,
             'input_hash' => app(PersonalStudyPlanner::class)->hash($snapshot), 'inputs' => $snapshot,
             'proposal' => $proposal, 'created_by' => $request->user()->id, 'status' => 'draft']);
         AuditLog::log($request->user()->id, 'Individual study plan draft saved', 'Application #'.$case->id.', plan version '.$version->version);

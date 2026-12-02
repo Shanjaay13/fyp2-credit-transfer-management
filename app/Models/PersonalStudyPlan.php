@@ -13,7 +13,12 @@ class PersonalStudyPlan extends Model
 
     protected function casts(): array
     {
-        return ['inputs' => 'array', 'proposal' => 'array', 'approved_at' => 'datetime', 'published_at' => 'datetime'];
+        return ['publish_on_activation' => 'boolean', 'inputs' => 'array', 'proposal' => 'array', 'approved_at' => 'datetime', 'published_at' => 'datetime'];
+    }
+
+    public function reviewFingerprint(): string
+    {
+        return hash('sha256', json_encode([$this->input_hash, $this->proposal, $this->status]));
     }
 
     public function application()
