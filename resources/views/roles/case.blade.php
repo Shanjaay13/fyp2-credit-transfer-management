@@ -8,7 +8,7 @@
     $detailsSaved = session('case_details_saved') === $application->id;
     $canAmend = (!$application->registered_at && $application->status !== 'enrolled') || $application->amendmentAllowed();
     $isCreditTransfer = $application->student_type === 'Credit Transfer';
-    $missingTransferForm = $isCreditTransfer && !$application->documents->contains('kind', 'credit_transfer');
+    $missingTranscript = $isCreditTransfer && !$application->documents->contains('kind', 'transcript') && !$application->documents->contains('kind', 'credit_transfer');
 @endphp
 <div class="workflow role-workspace">
     <header class="wf-heading"><div><h1>{{ $application->name }}</h1><p><span class="case-reference">Case reference {{ $application->reference }}</span> · {{ $application->program_code }} · {{ $application->intake }} · {{ $application->intake_type }}</p></div>
@@ -51,12 +51,12 @@
     <section class="wf-panel" id="case-documents">
         <h2>Document checklist</h2>
         @if($isCreditTransfer && $application->automatic_plan_state)
-            <p role="status"><strong>Automatic planning</strong> · {{ $application->automatic_plan_state['message'] }}</p>
+            <p role="status"><strong>Academic preparation</strong> · {{ $application->automatic_plan_state['message'] }}</p>
         @endif
-        @if($missingTransferForm)<p class="prerequisite-warning">Required credit transfer form is missing.</p>@endif
+        @if($missingTranscript)<p class="prerequisite-warning">The official transcript is needed for academic assessment.</p>@endif
         <ul>
         @forelse ($application->documents as $document)
-            <li>{{ $document->kind === 'credit_transfer' ? 'Credit transfer form' : \App\Models\Application::documentLabel($document->kind) }} · {{ $document->original_name }} · {{ $document->verified_at ? 'Verified' : 'Awaiting verification' }}
+            <li>{{ $document->kind === 'credit_transfer' ? 'Archived exemption form' : \App\Models\Application::documentLabel($document->kind) }} · {{ $document->original_name }} · {{ $document->verified_at ? 'Verified' : 'Awaiting verification' }}
                 @if($permitted('documents') && $document->previewFormat())
                     <a target="_blank" rel="noopener" href="{{ route('applications.preview', $document) }}">Preview</a>
                 @endif
@@ -77,7 +77,7 @@
         </ul></details>
         @if($permitted('documents') && $canAmend)
             <form class="wf-filters" method="POST" enctype="multipart/form-data" action="{{ route('portal.cases.upload', $application) }}">@csrf
-                <label>Document type<select name="kind"><option value="credit_transfer">Credit transfer form</option><option value="application_checklist">1.0 Application checklist</option><option value="registration">1.1 Application for admission</option><option value="transcript">Transcript</option><option value="syllabus">Syllabus</option><option value="supporting">Other supporting document</option></select></label>
+                <label>Document type<select name="kind"><option value="application_checklist">1.0 Application checklist</option><option value="registration">1.1 Application for admission</option><option value="transcript">Transcript</option><option value="syllabus">Syllabus</option><option value="supporting">Other supporting document</option></select></label>
                 <label>File<input type="file" name="document" required></label><button class="wf-button">Add or replace file</button>
             </form>
         @elseif($permitted('documents'))
@@ -85,7 +85,7 @@
         @endif
     </section>
     <section class="wf-panel" id="case-assignment">
-        <h2>Programme Director assignment</h2>
+        <h2>{{ $isCreditTransfer ? 'Academic reviewer assignment' : 'Programme Director assignment' }}</h2>
         @error('pic_id', 'assignment')
             <p class="form-error" role="alert">{{ $message }}</p>
         @enderror
@@ -98,18 +98,18 @@
         @endif
         @if($permitted('assign'))
             @if(!$isCreditTransfer || $canAmend)
-                @if($missingTransferForm)
+                @if($missingTranscript)
                     <p class="prerequisite-warning">
-                        Upload the credit transfer form in the <a href="#case-documents">Document checklist</a> before assigning the case.
+                        Upload the official transcript in the <a href="#case-documents">Document checklist</a> before assigning the case.
                     </p>
                 @else
                     <form class="wf-filters" method="POST" action="{{ route('portal.cases.assign', $application) }}">@csrf
-                        <label>PD in this programme<select name="pic_id" required><option value="">Select a PD</option>@foreach($pics as $pic)<option value="{{ $pic->id }}" @selected((string) old('pic_id') === (string) $pic->id)>{{ $pic->name }}</option>@endforeach</select></label>
+                        <label>{{ $isCreditTransfer ? 'PD or Dean for this programme' : 'PD in this programme' }}<select name="pic_id" required><option value="">Select a PD</option>@foreach($pics as $pic)<option value="{{ $pic->id }}" @selected((string) old('pic_id') === (string) $pic->id)>{{ $pic->name }}</option>@endforeach</select></label>
                         <button class="wf-button wf-primary">Assign and email PIC</button>
                     </form>
                 @endif
             @endif
-            @if(!$missingTransferForm && $application->assignmentIsCurrent() && in_array($history->first()?->email_status, ['failed','pending']))
+            @if(!$missingTranscript && $application->assignmentIsCurrent() && in_array($history->first()?->email_status, ['failed','pending']))
                 <form method="POST" action="{{ route('portal.cases.retry', $application) }}">@csrf<button class="wf-button">Retry assignment email</button></form>
             @endif
         @endif

@@ -188,7 +188,7 @@ class Application extends Model
     {
         return match (true) {
             ! $this->assigned_pic_id => 'Unassigned',
-            ! $this->assigned_at || ! $this->pic?->isPD() => 'Reassignment required',
+            ! $this->assigned_at || ! ($this->student_type === 'Credit Transfer' ? $this->pic?->isDeanPD() : $this->pic?->isPD()) => 'Reassignment required',
             default => 'Assigned',
         };
     }

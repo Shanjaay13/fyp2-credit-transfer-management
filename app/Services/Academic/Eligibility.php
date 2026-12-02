@@ -5,6 +5,7 @@ namespace App\Services\Academic;
 use App\Models\Application;
 use App\Models\CreditPolicy;
 use App\Models\ExemptionAssessment;
+use App\Models\ExemptionAssessmentRow;
 use Illuminate\Validation\ValidationException;
 
 class Eligibility
@@ -21,19 +22,33 @@ class Eligibility
             if ($row['decision'] !== 'recommend') {
                 continue;
             }
-            if (in_array(strtoupper(trim($row['source_grade'])), ['F', 'FAIL', 'FAILED', 'D', 'E', 'U', 'UNSATISFACTORY'])) {
-                self::fail('A failing or ineligible source grade cannot support an exemption. Resolve the original result first.');
+            $components = ExemptionAssessmentRow::sources($row);
+            $composite = count($components) > 1;
+            $combinedBudget = 0;
+            $codes = [];
+            foreach ($components as $source) {
+                if (in_array(strtoupper(trim($source['source_grade'])), ['F', 'FAIL', 'FAILED', 'D', 'E', 'U', 'UNSATISFACTORY'], true)) {
+                    self::fail('A failing or ineligible source grade cannot support an exemption. Resolve the original result first.');
+                }
+                $key = strtoupper(preg_replace('/\s+/', '', trim($source['source_code'])));
+                $budget = (float) $source['source_credits'] * $factor;
+                if (isset($codes[$key]) || (isset($sources[$key]) && ($sources[$key]['composite'] || $composite))) {
+                    self::fail('Source '.$key.' is already used in a combined mapping and cannot be counted again.');
+                }
+                if (isset($sources[$key]) && abs($sources[$key]['budget'] - $budget) > .001) {
+                    self::fail('The same source module has conflicting credit values.');
+                }
+                $codes[$key] = true;
+                $sources[$key] ??= ['budget' => $budget, 'used' => 0, 'composite' => $composite];
+                $sources[$key]['used'] += $composite ? 0 : (float) $row['exempted_credits'];
+                $combinedBudget += $budget;
             }
-            $key = strtoupper(preg_replace('/\s+/', '', trim($row['source_code'])));
-            $available = (float) $row['source_credits'] * $factor;
-            if (isset($sources[$key]) && abs($sources[$key]['budget'] - $available) > .001) {
-                self::fail('The same source module has conflicting credit values.');
+            if ($composite && (float) $row['exempted_credits'] > $combinedBudget + .001) {
+                self::fail('The requested exemption exceeds the combined converted credits of its source modules.');
             }
-            $sources[$key] ??= ['budget' => $available, 'used' => 0];
-            $sources[$key]['used'] += (float) $row['exempted_credits'];
         }
-        foreach ($sources as $key => $s) {
-            if ($s['used'] > $s['budget'] + .001) {
+        foreach ($sources as $key => $source) {
+            if ($source['used'] > $source['budget'] + .001) {
                 self::fail('Source '.$key.' is allocated beyond its approved converted credit value. Use a documented composite assessment or correct the credit allocation.');
             }
         }
@@ -76,8 +91,10 @@ class Eligibility
             }if ($row->decision !== 'recommend') {
                 continue;
             }
-            if (! in_array(strtoupper(trim($row->source_grade)), $r['passing_grades'], true)) {
-                self::fail('Source grade '.$row->source_grade.' is not authorised by this policy. Review the original grading scale.');
+            foreach (ExemptionAssessmentRow::sources($row->toArray()) as $source) {
+                if (! in_array(strtoupper(trim($source['source_grade'])), $r['passing_grades'], true)) {
+                    self::fail('Source grade '.$source['source_grade'].' for '.$source['source_code'].' is not authorised by this policy.');
+                }
             }
             if (in_array($row->module->module_code, $r['excluded_modules'] ?? [], true)) {
                 self::fail('The policy excludes '.$row->module->module_code.' from credit transfer.');

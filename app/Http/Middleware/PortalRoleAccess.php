@@ -26,7 +26,7 @@ class PortalRoleAccess
             'admin' => $request->routeIs('portal.admin.*', 'curricula.*'),
             'officer' => $request->routeIs('portal.cases*', 'portal.officer.*', 'applications.document', 'applications.preview', 'personal-plans.export'),
             'pd' => $request->routeIs('dashboard', 'pd.dashboard', 'exemptions.*', 'portal.cases.study-plan', 'personal-plans.*', 'portal.plan-requests.*', 'notifications.*', 'portal.templates*', 'portal.reports.*', 'portal.planning', 'portal.academic.rules', 'curricula.*', 'applications.document', 'applications.preview'),
-            'dean' => $request->routeIs('dashboard', 'dean.dashboard', 'personal-plans.*', 'portal.plan-requests.*', 'notifications.*', 'portal.templates*', 'portal.reports.*', 'portal.planning*', 'portal.academic.rules', 'curricula.*', 'applications.document', 'applications.preview'),
+            'dean' => $request->routeIs('dashboard', 'dean.dashboard', 'exemptions.*', 'personal-plans.*', 'portal.plan-requests.*', 'notifications.*', 'portal.templates*', 'portal.reports.*', 'portal.planning*', 'portal.academic.rules', 'curricula.*', 'applications.document', 'applications.preview'),
             'student' => $request->routeIs('student.dashboard', 'student.study-plan', 'student-personal-plan', 'student.plan-requests.*', 'notifications.*'),
         };
 

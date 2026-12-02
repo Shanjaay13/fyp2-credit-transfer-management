@@ -20,6 +20,7 @@ use App\Services\TabularFile;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
 
 class AcademicGovernanceController extends Controller
 {
@@ -142,6 +143,9 @@ class AcademicGovernanceController extends Controller
         abort_unless(CreditAward::where('exemption_assessment_id', $assessment->id)->where('status', 'approved')->exists(), 422, 'A precedent must come from a formally approved award.');
         $d = $r->validate(['row_id' => 'required|integer', 'expires_on' => 'required|date|after:today', 'rationale' => 'required|string|max:2000']);
         $row = $assessment->rows()->where('decision', 'recommend')->findOrFail($d['row_id']);
+        if ($row->additional_sources) {
+            throw ValidationException::withMessages(['row_id' => 'A combined mapping needs all its source modules and cannot be saved as a single-module precedent.']);
+        }
         CreditPrecedent::create(['program_code' => $assessment->application->program_code, 'institution' => $assessment->application->source_institution ?? '', 'source_title' => $row->source_title, 'module_id' => $row->module_id, 'expires_on' => $d['expires_on'], 'rationale' => $d['rationale'], 'assessment_id' => $assessment->id, 'study_plan_id' => $assessment->study_plan_id, 'approved_by' => $r->user()->id]);
 
         return back()->with('success','Scoped precedent retained for suggestions only; each later case still needs review.');

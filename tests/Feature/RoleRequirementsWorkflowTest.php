@@ -112,20 +112,23 @@ class RoleRequirementsWorkflowTest extends TestCase
         $this->assertSame('Intake B', $case->intake_type);
         $caseUrl = route('portal.cases.show', $case);
         $this->get($caseUrl)->assertOk()
-            ->assertSee('Required credit transfer form is missing.')
+            ->assertSee('The official transcript is needed for academic assessment.')
             ->assertSee('Awaiting officer assignment')
             ->assertDontSee('Assign and email PIC');
         $this->from($caseUrl)->post(route('portal.cases.assign', $case), ['pic_id' => $pd->id])
             ->assertRedirect($caseUrl.'#case-assignment')
-            ->assertSessionHasErrorsIn('assignment', ['pic_id' => 'Upload the credit transfer form before assigning the case.']);
+            ->assertSessionHasErrorsIn('assignment', ['pic_id' => 'Upload the official transcript before assigning the case.']);
         $this->assertDatabaseMissing('case_assignments', ['application_id' => $case->id]);
-        $this->from($caseUrl)->post(route('portal.cases.upload', $case), [
+        $this->postJson(route('portal.cases.upload', $case), [
             'kind' => 'credit_transfer', 'document' => UploadedFile::fake()->create('transfer.pdf', 2, 'application/pdf'),
-        ])->assertRedirect($caseUrl)->assertSessionHasNoErrors();
+        ])->assertUnprocessable()->assertJsonValidationErrors('kind');
         $this->postJson(route('portal.cases.upload', $case), [
             'kind' => 'transcript', 'document' => UploadedFile::fake()->createWithContent('transcript.txt', "Code,Grade\nM1,A\n"),
         ])->assertUnprocessable()->assertJsonValidationErrors('document');
         $this->assertFalse($case->documents()->where('kind', 'transcript')->exists());
+        $this->from($caseUrl)->post(route('portal.cases.upload', $case), [
+            'kind' => 'transcript', 'document' => UploadedFile::fake()->create('transcript.pdf', 2, 'application/pdf'),
+        ])->assertRedirect($caseUrl)->assertSessionHasNoErrors();
         $this->get(route('portal.cases.show', $case))->assertOk()
             ->assertSee('Case reference '.$case->reference)->assertSee('Assign the case to a Programme Director')
             ->assertDontSee('name="plan_id"', false);
@@ -159,14 +162,14 @@ class RoleRequirementsWorkflowTest extends TestCase
         $this->actingAs($outsider)->get(route('exemptions.show', $case))->assertNotFound();
         $this->getJson(route('notifications.index'))->assertOk()->assertJsonMissing(['action_url' => route('exemptions.show', $case)]);
         $this->postJson(route('exemptions.extract-transcript', $case), ['document_id' => $case->documents()->first()->id])->assertNotFound();
-        $this->actingAs($dean)->get(route('exemptions.show', $case))->assertForbidden();
+        $this->actingAs($dean)->get(route('exemptions.show', $case))->assertNotFound();
         $this->actingAs($pd)->get(route('exemptions.show', $case))->assertOk()->assertSee('Academic evidence');
         $this->getJson(route('notifications.index'))->assertOk()->assertJsonFragment([
             'title' => 'Credit transfer case assigned',
             'message' => "Review the credit transfer assessment for case {$case->reference} (DIT).",
             'action_url' => route('exemptions.show', $case),
         ]);
-        $this->get(route('exemptions.index'))->assertOk()->assertSee('Review academic evidence and start mappings')->assertSee('#assessment-mappings');
+        $this->get(route('exemptions.index'))->assertOk()->assertSee('Review transcript and start mappings')->assertSee('#assessment-mappings');
         $this->get(route('exemptions.index', ['name' => 'applicant updated', 'programme' => 'DIT', 'level' => 'Diploma',
             'intake' => 'JAN27', 'track' => 'Intake B', 'action' => 'evidence', 'from' => $case->created_at->toDateString(), 'to' => $case->created_at->toDateString()]))
             ->assertOk()->assertSee($case->reference);
@@ -389,6 +392,104 @@ class RoleRequirementsWorkflowTest extends TestCase
 
     }
 
+    public function test_transcript_only_assessment_supports_bulk_review_composite_mapping_and_versioned_excel(): void
+    {
+        $this->seed();
+        Storage::fake('local');
+        config(['portal.mail_capture' => true]);
+        $officer = $this->person(5, 'transcript-officer');
+        $pd = $this->person(2, 'transcript-pd', ['staff_position' => 'pd', 'assigned_programmes' => ['DRAFT']]);
+        $dean = $this->person(2, 'transcript-dean', ['staff_position' => 'dean', 'staff_faculty' => 'Review faculty']);
+        Program::create(['code' => 'DRAFT', 'name' => 'Test curriculum', 'department' => 'Review faculty',
+            'is_active' => true, 'total_required_credits' => 6]);
+        IntakeCohort::create(['code' => 'DRAFT27', 'name' => 'January 2027', 'intake_month' => 'January', 'year' => 2027, 'is_active' => true]);
+        \App\Models\CreditPolicy::create(['program_code' => 'DRAFT', 'version' => 1, 'authority_reference' => 'Test policy',
+            'approved_by' => $dean->id, 'rules' => ['maximum_percent' => 50, 'residency_credits' => 3, 'passing_grades' => ['A'],
+                'transfer_types' => ['vertical'], 'conversion_factor' => 1]]);
+        $classification = MqaClassification::create(['name' => 'Test curriculum core', 'min_credits' => 6]);
+        $first = Module::create(['module_code' => 'RU101', 'module_name' => 'Programming', 'credit_hours' => 3, 'classification_id' => $classification->id]);
+        $second = Module::create(['module_code' => 'RU102', 'module_name' => 'Research', 'credit_hours' => 3, 'classification_id' => $classification->id]);
+        $alternate = Module::create(['module_code' => 'RU103', 'module_name' => 'Alternate track seminar', 'credit_hours' => 3, 'classification_id' => $classification->id]);
+        $plan = StudyPlan::create(['program_code' => 'DRAFT', 'track' => 'Intake A', 'year' => 2027, 'is_active' => true,
+            'publication_status' => 'published', 'admission_intake' => 'DRAFT27']);
+        $other = StudyPlan::create(['program_code' => 'DRAFT', 'track' => 'Intake B', 'year' => 2027, 'is_active' => true,
+            'publication_status' => 'published', 'admission_intake' => 'OTHER27']);
+        DB::table('study_plan_module')->insert([
+            ['study_plan_id' => $plan->id, 'module_id' => $first->id, 'semester_no' => 1],
+            ['study_plan_id' => $plan->id, 'module_id' => $second->id, 'semester_no' => 2],
+            ['study_plan_id' => $other->id, 'module_id' => $alternate->id, 'semester_no' => 1],
+            ['study_plan_id' => $other->id, 'module_id' => $first->id, 'semester_no' => 1],
+        ]);
+        $this->actingAs($officer)->post(route('portal.cases.store'), [
+            'name' => 'Fictional Reviewer Case', 'email' => 'transcript-case@example.test', 'program_code' => 'DRAFT', 'intake' => 'DRAFT27',
+            'student_type' => 'Credit Transfer', 'intake_group' => 'A', 'source_institution' => 'Example College',
+            'source_qualification' => 'Diploma',
+        ])->assertRedirect()->assertSessionHasNoErrors();
+        $case = Application::where('email', 'transcript-case@example.test')->firstOrFail();
+        $upload = route('portal.cases.upload', $case);
+        $this->post($upload, ['kind' => 'transcript', 'document' => UploadedFile::fake()->createWithContent('results.csv',
+            "Student Name: Fictional Reviewer Case\nGrading scale: letter grades\nStudy period: 2025-01 to 2026-06\nStatus: Completed\nCGPA: 3.50 / 4.00\nCode,Title,Credits,Grade\nOLD101,Programming Part One,2,A\nOLD102,Programming Part Two,1,A\n")])
+            ->assertRedirect()->assertSessionHasNoErrors();
+        Mail::shouldReceive('raw')->once()->andReturnNull();
+        $this->post(route('portal.cases.assign', $case), ['pic_id' => $dean->id])->assertRedirect()->assertSessionHasNoErrors();
+        $this->post($upload, ['kind' => 'syllabus', 'document' => UploadedFile::fake()->create('syllabus.pdf', 2, 'application/pdf')])
+            ->assertRedirect()->assertSessionHasNoErrors();
+        $assessment = $case->assessments()->sole();
+        $this->assertDatabaseMissing('application_documents', ['application_id' => $case->id, 'kind' => 'credit_transfer']);
+        $this->assertSame($dean->id, $assessment->reviewer_id);
+        $this->assertSame(['OLD101', 'OLD102'], $assessment->rows()->pluck('source_code')->all());
+        $this->assertSame(2, $assessment->rows()->whereNull('module_id')->count());
+        $this->assertSame('2025-01', $assessment->study_from);
+        $this->assertFalse($case->personalPlans()->exists());
+
+        $url = route('exemptions.show', $case);
+        $this->actingAs($pd)->get($url)->assertNotFound();
+        $this->actingAs($dean)->get($url)->assertOk()->assertSee('Include all available rows')
+            ->assertSee('Download exemption form (Excel)')->assertSee('Alternate track seminar');
+        $this->get(route('exemptions.index'))->assertOk()->assertSee($case->name);
+        $this->get(route('exemptions.show', [$case, 'embedded' => 1]))->assertOk()->assertSee('Alternate track seminar');
+        $row = ['source_code' => 'OLD101', 'source_title' => 'Programming Part One', 'source_grade' => 'A',
+            'source_credits' => 2, 'source_scale' => 'letter grades', 'module_id' => $first->id, 'mapped_grade' => 'EX',
+            'credit_kind' => 'credit', 'decision' => 'recommend', 'exempted_credits' => 3, 'rationale' => 'Jointly covers the learning outcomes.',
+            'additional_sources' => [['source_code' => 'OLD102', 'source_title' => 'Programming Part Two', 'source_grade' => 'A',
+                'source_credits' => 1, 'source_scale' => 'letter grades']]];
+        $payload = ['form_reference' => $assessment->form_reference, 'study_plan_id' => $plan->id, 'study_from' => '2025-01',
+            'study_to' => '2026-06', 'prior_study_status' => 'completed', 'status' => 'reviewed', 'confirmed' => 1, 'transfer_type' => 'vertical'];
+        $store = route('exemptions.store', $case);
+        $invalid = $row;
+        $invalid['additional_sources'][0]['source_grade'] = 'F';
+        $this->postJson($store, $payload + ['rows' => [$invalid]])->assertUnprocessable()->assertJsonValidationErrors('academic_policy');
+        $insufficient = $row;
+        $insufficient['additional_sources'][0]['source_credits'] = .5;
+        $this->postJson($store, $payload + ['rows' => [$insufficient]])->assertUnprocessable()->assertJsonValidationErrors('academic_policy');
+        $this->postJson($store, $payload + ['rows' => [array_replace($row, ['module_id' => $alternate->id])]])
+            ->assertUnprocessable()->assertJsonValidationErrors('rows.0.module_id');
+        $duplicate = array_replace($row, $row['additional_sources'][0], ['module_id' => $second->id,
+            'exempted_credits' => 1, 'additional_sources' => []]);
+        $this->postJson($store, $payload + ['rows' => [$row, $duplicate]])->assertUnprocessable()->assertJsonValidationErrors('academic_policy');
+        $this->post($store, $payload + ['mapping_payload' => json_encode([$row])])->assertRedirect()->assertSessionHasNoErrors();
+        $version = $case->assessments()->latest('version')->firstOrFail();
+        $this->assertSame(2, $version->version);
+        $this->get($url)->assertOk()->assertSee('Changes from version 1')
+            ->assertSee('OLD101 target changed from unmapped to RU101')->assertSee('Total recommended credits changed from 0 to 3');
+        $export = $this->get(route('exemptions.export', [$case, 'xlsx', 'version' => $version->id]))->assertOk();
+        $file = tempnam(sys_get_temp_dir(), 'fyp2-exemption-test-');
+        file_put_contents($file, $export->getContent());
+        $zip = new \ZipArchive;
+        try {
+            $this->assertTrue($zip->open($file));
+            $this->assertStringContainsString('OLD101', $zip->getFromName('xl/worksheets/sheet1.xml'));
+            $this->assertStringContainsString('OLD102', $zip->getFromName('xl/worksheets/sheet1.xml'));
+            $this->assertStringContainsString('Alternate track seminar', $zip->getFromName('xl/worksheets/sheet1.xml'));
+            $this->assertStringContainsString('Transcript and mappings', $zip->getFromName('xl/workbook.xml'));
+            $this->assertStringContainsString('OLD102', $zip->getFromName('xl/worksheets/sheet3.xml'));
+            $zip->close();
+        } finally {
+            unlink($file);
+        }
+        $this->actingAs($officer)->get(route('exemptions.export', [$case, 'xlsx']))->assertForbidden();
+    }
+
     public function test_uploads_prepare_one_route_and_approval_publishes_after_activation(): void
     {
         $this->seed();
@@ -433,8 +534,9 @@ class RoleRequirementsWorkflowTest extends TestCase
         $form = "Applicant's Name,,Demo Applicant\nReceiving programme code,,AUTO\nReference Number,,RU/CT/EXAMPLE/AUTO\n"
             ."Year,,01/2024 to 12/2025\nStatus,,Completed\nGrading scale,,letter grades\n"
             ."1,Earlier study,AUTO101,3,Earlier study,,,A,3,3,Review against the transcript\n";
-        $this->post($upload, ['kind' => 'credit_transfer', 'document' => UploadedFile::fake()->createWithContent('form.csv', $form)])
-            ->assertRedirect()->assertSessionHasNoErrors();
+        Storage::disk('local')->put('application-documents/legacy-form.csv', $form);
+        $case->documents()->create(['kind' => 'credit_transfer', 'path' => 'application-documents/legacy-form.csv',
+            'original_name' => 'form.csv', 'uploaded_by' => $officer->id]);
         $this->assertFalse($case->personalPlans()->exists());
         $this->post($upload, ['kind' => 'transcript', 'document' => UploadedFile::fake()->createWithContent('results.csv',
             "Code,Title,Credits,Grade\nOLD101,Earlier study,3,B\n")])->assertRedirect()->assertSessionHasNoErrors();

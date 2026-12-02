@@ -25,7 +25,7 @@
             ['Activity log', 'portal.officer.audit', 'history', 'portal.officer.audit'],
         ])),
         'pd' => [['Dashboard', 'pd.dashboard', 'dashboard', 'pd.dashboard'], ['Assigned transfer cases', 'exemptions.index', 'fact_check', 'exemptions.*'], ...$academic],
-        'dean' => [['Dashboard', 'dean.dashboard', 'dashboard', 'dean.dashboard'], ...$academic],
+        'dean' => [['Dashboard', 'dean.dashboard', 'dashboard', 'dean.dashboard'], ['Assigned transfer cases', 'exemptions.index', 'fact_check', 'exemptions.*'], ...$academic],
         'student' => [
             ['Dashboard', 'student.dashboard', 'dashboard', 'student.dashboard'],
             ['Study plan', 'student-personal-plan', 'calendar_month', 'student.study-plan|student-personal-plan'],

@@ -9,7 +9,6 @@
         <div class="wf-actions">
             <a class="wf-button" href="{{ route('portal.blank-templates', 'application-checklist') }}">Application checklist (PDF)</a>
             <a class="wf-button" href="{{ route('portal.blank-templates', 'admission-form') }}">Application for admission (PDF)</a>
-            <a class="wf-button" href="{{ route('portal.blank-templates', 'rpl-exemption') }}">BAI RPL exemption assessment (Excel)</a>
         </div>
     </section>
     <form class="wf-panel" method="POST" enctype="multipart/form-data" action="{{ route('portal.cases.store') }}">@csrf
@@ -33,10 +32,10 @@
             <label>Previous qualification<input name="source_qualification" value="{{ old('source_qualification') }}"></label>
             <label>Application checklist (PDF)<input type="file" name="application_checklist" accept=".pdf"></label>
             <label>Application for admission (PDF)<input type="file" name="registration" accept=".pdf"></label>
-            <label>Credit transfer / exemption form (required before assignment)<input type="file" name="credit_transfer" accept=".pdf,.jpg,.jpeg,.png,.xlsx,.docx,.csv"></label>
-            <label>Official transcript<input type="file" name="transcript" accept=".pdf,.jpg,.jpeg,.png" aria-describedby="transcript-help"><small id="transcript-help">Attach the previous institution’s record of modules, grades and credits for transfer review.</small></label>
-            <label>Module outlines / syllabus<input type="file" name="syllabus" accept=".pdf,.docx" aria-describedby="syllabus-help"><small id="syllabus-help">Attach when the reviewer needs to compare module content or learning outcomes.</small></label>
+            <label>Official transcript<input type="file" name="transcript" accept=".pdf,.jpg,.jpeg,.png,.xlsx,.csv" aria-describedby="transcript-help"><small id="transcript-help">Attach the previous institution’s record of modules, grades and credits for transfer review.</small></label>
+            <label>Module outlines / syllabus<input type="file" name="syllabus" accept=".pdf,.docx" aria-describedby="syllabus-help"><small id="syllabus-help">Attach the outlines for academic review and automatic transcript preparation.</small></label>
         </div>
+        <p class="wf-meta">The assigned PD or Dean creates the exemption assessment from the academic evidence.</p>
         <button class="wf-button wf-primary">Save provisional record</button>
     </form>
 </div>

@@ -24,7 +24,7 @@ class TransferReviewQueue
             ->where(fn ($query) => $query
                 ->whereHas('assessments', fn ($assessment) => $assessment->where('status', 'reviewed')->orWhere('automatically_prepared', true))
                 ->orWhereHas('personalPlans')
-                ->when($actor->isPD(), fn ($query) => $query->orWhereNotNull('assigned_at')))
+                ->orWhere(fn ($assigned) => $assigned->whereNotNull('assigned_at')->where('assigned_pic_id', $actor->id)))
             ->latest('id')->get();
 
         return $cases->map(function (Application $case) use ($actor) {
@@ -38,21 +38,22 @@ class TransferReviewQueue
 
             $next = $this->next($case, $actor);
             $needsPublisher = $next['key'] === 'publish' || ($next['key'] === 'review' && $case->preparedAssessment());
+            $assigned = $case->assigned_pic_id === $actor->id;
             $priority = match ($next['key']) {
                 'review', 'publish' => $needsPublisher && ! $actor->can_publish_academic_data ? null : 0,
-                'notes', 'assessment', 'evidence' => $actor->isPD() ? 1 : null,
+                'notes', 'assessment', 'evidence' => $assigned ? 1 : null,
                 'generate', 'blockers' => 2,
                 default => null,
             };
             $label = match (true) {
                 $needsPublisher && ! $actor->can_publish_academic_data => 'Awaiting an authorised approver',
-                $actor->isDean() && $next['key'] === 'notes' => 'Awaiting Programme Director response',
-                $actor->isDean() && in_array($next['key'], ['assessment', 'evidence'], true) => 'Awaiting Programme Director assessment',
+                $actor->isDean() && ! $assigned && $next['key'] === 'notes' => 'Awaiting assigned reviewer response',
+                $actor->isDean() && ! $assigned && in_array($next['key'], ['assessment', 'evidence'], true) => 'Awaiting assigned academic assessment',
                 $next['key'] === 'review' => 'Review personalised plan',
                 $affected && $next['key'] === 'generate' => 'Review changed plan inputs',
                 default => $next['label'],
             };
-            if ($actor->isPD() || in_array($next['key'], ['generate', 'blockers', 'publish'], true)) {
+            if ($assigned || in_array($next['key'], ['generate', 'blockers', 'publish'], true)) {
                 $url = $next['url'];
             }
 

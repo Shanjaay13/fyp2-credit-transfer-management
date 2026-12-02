@@ -30,11 +30,10 @@ use Illuminate\Validation\ValidationException;
 class IntakeCaseController extends Controller
 {
     public const CATEGORIES = ['Credit Transfer' => 'Credit Transfer', 'Normal' => 'Normal', 'Exchange' => 'Exchange Student', 'International' => 'International'];
-    public const EVIDENCE_KINDS = ['application_checklist', 'registration', 'credit_transfer', 'transcript', 'syllabus', 'supporting'];
+    public const EVIDENCE_KINDS = ['application_checklist', 'registration', 'transcript', 'syllabus', 'supporting'];
     private const EVIDENCE_MIMES = [
         'application_checklist' => 'pdf',
         'registration' => 'pdf',
-        'credit_transfer' => 'pdf,png,jpg,jpeg,docx,xlsx,csv',
         'transcript' => 'pdf,png,jpg,jpeg,xlsx,csv',
         'syllabus' => 'pdf,docx',
         'supporting' => 'pdf,png,jpg,jpeg,docx,xlsx,csv',
@@ -126,6 +125,7 @@ class IntakeCaseController extends Controller
             'intake' => ['required', Rule::exists('intake_cohorts', 'code')->whereNull('deleted_at')->where('is_active', true)],
             'intake_group' => ['nullable', 'regex:/^[A-Z0-9_-]{1,20}$/'], 'student_type' => ['required', Rule::in(array_keys(self::CATEGORIES))],
             'source_institution' => 'nullable|string|max:255', 'source_qualification' => 'nullable|string|max:255',
+            'credit_transfer' => 'prohibited',
             ...array_map(fn ($types) => 'nullable|file|mimes:'.$types.'|max:10240', self::EVIDENCE_MIMES),
         ]);
         $group = $this->intakeGroup($rotation, $data);
@@ -169,7 +169,8 @@ class IntakeCaseController extends Controller
         $this->caseAccess($request, $application);
         $application->load(['documents', 'pic']);
         $pics = User::where('role_id', 2)->orderBy('name')->get()
-            ->filter(fn (User $user) => $user->isPD() && AcademicScope::includes($user, $application->program_code));
+            ->filter(fn (User $user) => ($user->isPD() || ($application->student_type === 'Credit Transfer' && $user->isDean()))
+                && AcademicScope::includes($user, $application->program_code));
         $history = DB::table('case_assignments')->join('users as pics', 'pics.id', '=', 'case_assignments.pic_id')
             ->join('users as officers', 'officers.id', '=', 'case_assignments.assigned_by')
             ->where('application_id', $application->id)->orderByDesc('case_assignments.id')
@@ -187,7 +188,7 @@ class IntakeCaseController extends Controller
                 ! preg_match('/^Intake [A-Z0-9_-]{1,20}$/', $application->intake_type) => 'Set an intake group under Edit provisional details before continuing.',
                 $registrationPlan !== null => null,
                 $application->planReviewNotes()->whereNull('resolved_at')->exists() => 'The Programme Director must address the Dean’s open review notes before activation.',
-                ! $application->documents->contains('kind', 'credit_transfer') => 'Upload the credit transfer form in the Document checklist.',
+                ! $application->documents->contains('kind', 'transcript') && ! $application->documents->contains('kind', 'credit_transfer') => 'Upload the official transcript in the Document checklist.',
                 $pics->isEmpty() => 'Ask the System Administrator to assign a Programme Director to this programme.',
                 ! $handoffCurrent => 'Assign the case to a Programme Director using the assignment section above.',
                 $application->preparedAssessment() !== null => 'Academic staff must approve the automatically prepared study plan.',
@@ -321,12 +322,12 @@ class IntakeCaseController extends Controller
             if ($transfer && ($case->registered_at || $case->status === 'enrolled') && ! $case->amendmentAllowed()) {
                 throw $assignmentError('Approve an amendment before reassigning an enrolled case.');
             }
-            if ($transfer && ! $case->documents()->where('kind', 'credit_transfer')->exists()) {
-                throw $assignmentError('Upload the credit transfer form before assigning the case.');
+            if ($transfer && ! $case->documents()->whereIn('kind', ['transcript', 'credit_transfer'])->exists()) {
+                throw $assignmentError('Upload the official transcript before assigning the case.');
             }
             $pic = User::lockForUpdate()->find($data['pic_id']);
-            if (! $pic?->isPD() || ! AcademicScope::includes($pic, $case->program_code)) {
-                throw $assignmentError('Select a PD assigned to this programme.');
+            if (! ($transfer ? $pic?->isDeanPD() : $pic?->isPD()) || ! AcademicScope::includes($pic, $case->program_code)) {
+                throw $assignmentError('Select an eligible reviewer for this programme.');
             }
             $oldPic = $case->assigned_pic_id;
             $log = DB::table('case_assignments')->insertGetId(['application_id' => $case->id, 'pic_id' => $pic->id,
@@ -380,8 +381,8 @@ class IntakeCaseController extends Controller
         abort_unless($attempt->update(['email_status' => 'sending', 'email_attempted_at' => now(), 'updated_at' => now()]) === 1, 422);
         try {
             OutboundMail::assertDeliverable();
-            abort_unless($pic?->isPD() && AcademicScope::includes($pic, $case->program_code), 422);
             $transfer = $case->student_type === 'Credit Transfer';
+            abort_unless(($transfer ? $pic?->isDeanPD() : $pic?->isPD()) && AcademicScope::includes($pic, $case->program_code), 422);
             $action = $transfer ? 'Sign in to review' : 'Sign in to view the standard intake plan';
             $message = "Case: {$case->reference}\nStudent: {$case->name}\nProgramme: {$case->program_code}\n{$action}: "
                 .route($transfer ? 'exemptions.show' : 'portal.cases.study-plan', $case);

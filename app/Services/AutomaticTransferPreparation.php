@@ -18,7 +18,7 @@ use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 class AutomaticTransferPreparation
 {
-    private const EVIDENCE = ['credit_transfer', 'transcript', 'syllabus'];
+    private const EVIDENCE = ['transcript', 'syllabus'];
 
     public function __construct(
         private ExemptionTemplateReader $forms,
@@ -38,11 +38,11 @@ class AutomaticTransferPreparation
                     return;
                 }
 
-                $documents = $case->documents()->whereIn('kind', self::EVIDENCE)->latest('id')->get()
+                $documents = $case->documents()->whereIn('kind', [...self::EVIDENCE, 'credit_transfer'])->latest('id')->get()
                     ->unique('kind')->keyBy('kind');
                 $missing = array_diff(self::EVIDENCE, $documents->keys()->all());
                 if ($missing) {
-                    $this->state($case, 'waiting', 'Upload '.implode(', ', array_map(Application::documentLabel(...), $missing)).' to prepare a study plan.');
+                    $this->state($case, 'waiting', 'Upload '.implode(', ', array_map(Application::documentLabel(...), $missing)).' to prepare the academic assessment.');
                     return;
                 }
                 if ($case->handoffIsCurrent() && ($assessment = $case->assessments()
@@ -78,20 +78,27 @@ class AutomaticTransferPreparation
         abort_unless(preg_match('/^Intake ([A-Z0-9_-]+)$/', $case->intake_type, $group), 422, 'Set the intake group before automatic preparation.');
         $plan = $this->rotation->template($case->program_code, $case->intake, $group[1]);
         abort_unless($plan, 422, 'Publish a template for this programme and intake.');
+        $disk = Storage::disk('local');
+        abort_unless($documents->only(self::EVIDENCE)->every(fn ($doc) => $disk->fileExists($doc->path)), 422, 'One of the required documents is unavailable.');
+        $transcript = $documents['transcript'];
+        $transcriptType = strtolower(pathinfo($transcript->original_name, PATHINFO_EXTENSION));
+        abort_unless(in_array($transcriptType, ['pdf', 'xlsx', 'csv'], true), 422,
+            'Upload a searchable PDF, Excel or CSV transcript. Image scans require a manual review.');
+
+        $transcriptRows = $this->transcripts->read($disk->path($transcript->path), $transcriptType, $case->name);
+        $form = $documents->get('credit_transfer');
+        if (! $form || ! $disk->fileExists($form->path)) {
+            $this->saveTranscriptAssessment($case, $plan, $transcriptRows, $actorId);
+
+            return;
+        }
+
+        // Existing cases can still use the exemption evidence already on their record.
         $policy = $this->eligibility->policyFor($case);
         abort_unless($policy, 422, 'Configure the credit-transfer policy for this programme and intake.');
-        $disk = Storage::disk('local');
-        abort_unless($documents->every(fn ($doc) => $disk->fileExists($doc->path)), 422, 'One of the required documents is unavailable.');
-        $form = $documents['credit_transfer'];
-        $transcript = $documents['transcript'];
         $formType = strtolower(pathinfo($form->original_name, PATHINFO_EXTENSION));
-        $transcriptType = strtolower(pathinfo($transcript->original_name, PATHINFO_EXTENSION));
-        abort_unless(in_array($formType, ExemptionTemplateReader::FORM_EXTENSIONS, true)
-            && in_array($transcriptType, ['pdf', 'xlsx', 'csv'], true), 422,
-            'Upload a completed exemption form and a searchable PDF, Excel or CSV transcript. Image scans require a manual review.');
-
+        abort_unless(in_array($formType, ExemptionTemplateReader::FORM_EXTENSIONS, true), 422, 'Review the archived exemption form manually.');
         $request = $this->forms->read($disk->path($form->path), $formType, $plan, $case->name);
-        $transcriptRows = $this->transcripts->read($disk->path($transcript->path), $transcriptType, $case->name);
         $scale = $transcriptRows['scale'] ?? $request['source_scale'] ?? null;
         abort_unless($scale && ! empty($request['applicant_present']) && ! empty($request['study_from'])
             && ! empty($request['study_to']) && ! empty($request['prior_study_status']) && ! empty($request['form_reference']),
@@ -112,6 +119,36 @@ class AutomaticTransferPreparation
         ]);
         $assessment->rows()->createMany($rows);
         $this->saveDraft($case, $assessment, $actorId);
+    }
+
+    private function saveTranscriptAssessment(Application $case, \App\Models\StudyPlan $plan, array $transcript, int $actorId): void
+    {
+        $reviewer = $this->reviewer($case, $actorId);
+        $rows = collect($transcript['rows'])->reject('repeated')->map(fn ($row) =>
+            Arr::only($row, ['source_code', 'source_title']) + [
+                'source_credits' => $row['source_credits'] ?? 0,
+                'source_grade' => $row['source_grade'] ?: 'Not recorded',
+                'source_scale' => $transcript['scale'] ?? 'Not recorded',
+                'mapped_grade' => 'Not recorded', 'decision' => 'clarify', 'credit_kind' => 'unresolved',
+                'exempted_credits' => 0, 'rationale' => '',
+            ])->all();
+        $remarks = 'Transcript rows extracted. Confirm the source evidence and select receiving modules.';
+        if (count($rows) !== count($transcript['rows']) || $transcript['skipped']) {
+            $remarks .= ' Check repeated attempts and rows with unreadable columns against the original transcript.';
+        }
+        $assessment = $case->assessments()->create(Arr::only($transcript, ['study_from', 'study_to', 'prior_study_status', 'source_cgpa']) + [
+            'form_reference' => 'RU/CT/'.$case->reference.'/'.$case->program_code,
+            'template_version' => 'RU-ADM-FR-095-v1.0', 'reviewer_id' => $reviewer->id,
+            'study_plan_id' => $plan->id, 'intake_track' => $plan->intakeKey(),
+            'handoff_fingerprint' => $case->handoff_fingerprint, 'status' => 'draft',
+            'version' => ($case->assessments()->max('version') ?? 0) + 1, 'remarks' => $remarks,
+        ]);
+        $assessment->rows()->createMany($rows);
+        $this->state($case, 'assessment_ready', 'Transcript assessment saved. Academic staff can review the mappings and download the exemption form.');
+        AuditLog::log($actorId, 'Transcript assessment prepared', 'Application #'.$case->id.', assessment #'.$assessment->id);
+        SystemNotification::create(['user_id' => $reviewer->id, 'actor_id' => $actorId, 'type' => 'credit_transfer',
+            'title' => 'Transcript assessment ready for review', 'message' => 'The portal created a draft from the uploaded transcript.',
+            'action_url' => route('exemptions.show', $case).'#assessment-mappings']);
     }
 
     private function refreshUntouchedDraft(Application $case, ExemptionAssessment $assessment, int $actorId): void
@@ -143,7 +180,7 @@ class AutomaticTransferPreparation
     {
         $snapshot = $this->snapshots->build($case, $assessment);
         $cap = $snapshot['rules']['max_credits'] ?? null;
-        abort_unless($snapshot['earliest_term'] && $cap > 0, 422, 'Configure the admission term and term credit limit to prepare a study plan.');
+        abort_unless($snapshot['earliest_term'] && $cap > 0, 422, 'Configure the admission term and term credit limit to prepare the academic assessment.');
         $proposal = $this->planner->propose($snapshot, $snapshot['earliest_term'], (int) $cap);
         $proposal['prepared_from_uploads'] = true;
         $version = $case->saveWorkingDraft([
@@ -198,7 +235,7 @@ class AutomaticTransferPreparation
     {
         $reviewer = $case->pic;
         if ($case->assigned_pic_id) {
-            abort_unless($reviewer?->isPD() && AcademicScope::includes($reviewer, $case->program_code), 422,
+            abort_unless($reviewer?->isDeanPD() && AcademicScope::includes($reviewer, $case->program_code), 422,
                 'Assign an eligible Programme Director before preparing the route.');
         } else {
             $eligible = User::where('role_id', 2)->get()->filter(fn (User $user) =>

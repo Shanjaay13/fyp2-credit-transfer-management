@@ -4,6 +4,7 @@
     const container = document.getElementById('mapping-rows');
     const plan = document.getElementById('assessment-plan');
     const rowTemplate = container.firstElementChild.cloneNode(true);
+    const sourceTemplate = document.getElementById('exemption-source-template');
     const sourceFields = [
         ['source_code', 'Module code', 100],
         ['source_title', 'Module title', 255],
@@ -16,17 +17,62 @@
         row.querySelector('[data-mapping-label]').textContent = moduleLabel(
             field(row, 'source_code').value, field(row, 'source_title').value, 'New transferred module');
     };
+    const readFields = (parent, attribute) => Object.fromEntries([...parent.querySelectorAll(`[data-${attribute}]`)]
+        .map(input => [input.getAttribute(`data-${attribute}`), input.value.trim() || null]));
+    const priorModule = row => Object.fromEntries([...sourceFields, ['source_scale']].map(([name]) => [name, field(row, name).value.trim()]));
+    const mappingRows = () => [...container.children];
+    const canCombine = row => field(row, 'source_code').value.trim() && field(row, 'source_title').value.trim()
+        && !field(row, 'module_id').value && field(row, 'decision').value === 'clarify'
+        && !row.querySelector('[data-source-component]');
+    function updateComposite(row) {
+        const components = [...row.querySelectorAll('[data-source-component]')];
+        const total = Number(field(row, 'source_credits').value) + components
+            .reduce((sum, component) => sum + Number(component.querySelector('[data-source-field="source_credits"]').value), 0);
+        row.querySelector('[data-composite-status]').textContent = components.length
+            ? `${components.length + 1} source modules · ${Number(total.toFixed(2))} original credits before policy conversion` : '';
+    }
+    function updateCombineOptions() {
+        for (const row of mappingRows()) {
+            const select = row.querySelector('[data-combine-source]');
+            const chosen = select.value;
+            select.replaceChildren(new Option('Choose an unmapped module', ''));
+            mappingRows().forEach((candidate, index) => {
+                if (row !== candidate && canCombine(candidate)) {
+                    select.add(new Option(moduleLabel(field(candidate, 'source_code').value, field(candidate, 'source_title').value, 'Prior module'), String(index)));
+                }
+            });
+            if ([...select.options].some(option => option.value === chosen)) select.value = chosen;
+        }
+    }
     const sync = () => {
-        for (const [index, row] of [...container.children].entries()) {
+        for (const [index, row] of mappingRows().entries()) {
             for (const input of row.querySelectorAll('[data-field]')) {
                 input.name = `rows[${index}][${input.dataset.field}]`;
+            }
+            for (const [sourceIndex, component] of [...row.querySelectorAll('[data-source-component]')].entries()) {
+                for (const input of component.querySelectorAll('[data-source-field]')) {
+                    input.name = `rows[${index}][additional_sources][${sourceIndex}][${input.dataset.sourceField}]`;
+                }
             }
             for (const option of row.querySelectorAll('[data-plan]')) {
                 option.hidden = option.disabled = option.dataset.plan !== plan.value;
                 if (option.disabled) option.selected = false;
             }
+            updateComposite(row);
         }
+        updateCombineOptions();
     };
+
+    function appendSource(row, values = {}) {
+        const target = row.querySelector('[data-additional-sources]');
+        if (target.children.length >= 9) return null;
+        const component = sourceTemplate.content.firstElementChild.cloneNode(true);
+        for (const input of component.querySelectorAll('[data-source-field]')) {
+            input.value = values[input.dataset.sourceField] ?? '';
+        }
+        target.appendChild(component);
+        return component;
+    }
 
     function appendMapping(values = {}) {
         const row = rowTemplate.cloneNode(true);
@@ -39,6 +85,7 @@
             if (references.length) input.setAttribute('aria-describedby', references.join(' '));
             else input.removeAttribute('aria-describedby');
         }
+        row.querySelector('[data-additional-sources]').replaceChildren();
         row.querySelectorAll('[data-match-context]').forEach(input => { input.value = ''; });
         row.open = false;
         updateMappingLabel(row);
@@ -65,7 +112,21 @@
     plan.addEventListener('change', sync);
     container.addEventListener('input', event => {
         const row = event.target.closest('.mapping-row');
-        if (row) updateMappingLabel(row);
+        if (row) {
+            updateMappingLabel(row);
+            updateComposite(row);
+            if (event.target.matches('[data-field="source_code"], [data-field="source_title"], [data-field="decision"], [data-field="module_id"]')) {
+                updateCombineOptions();
+            }
+        }
+    });
+    form.addEventListener('submit', () => {
+        form.elements.mapping_payload.value = JSON.stringify(mappingRows().map(row => ({
+            ...readFields(row, 'field'),
+            additional_sources: [...row.querySelectorAll('[data-source-component]')].map(component => readFields(component, 'source-field'))
+        })));
+        // The single payload avoids PHP truncating large transcript and combined-mapping forms.
+        container.querySelectorAll('[data-field], [data-source-field]').forEach(input => input.removeAttribute('name'));
     });
     form.addEventListener('invalid', event => {
         const row = event.target.closest('.mapping-row');
@@ -81,6 +142,26 @@
     container.addEventListener('click', async event => {
         const row = event.target.closest('.mapping-row');
         if (!row) return;
+        if (event.target.closest('[data-remove-source]')) {
+            event.target.closest('[data-source-component]').remove();
+            sync();
+            return;
+        }
+        if (event.target.closest('[data-add-source]')) {
+            const component = appendSource(row);
+            sync();
+            if (component) component.querySelector('input').focus();
+            return;
+        }
+        if (event.target.closest('[data-combine]')) {
+            const index = row.querySelector('[data-combine-source]').value;
+            const candidate = index !== '' ? mappingRows()[Number(index)] : null;
+            if (candidate && candidate !== row && canCombine(candidate) && appendSource(row, priorModule(candidate))) {
+                candidate.remove();
+                sync();
+            }
+            return;
+        }
         if (event.target.closest('[data-remove]')) {
             if (container.children.length > 1) {
                 row.remove();
@@ -149,6 +230,7 @@
                         return;
                     }
                     target.value = String(moduleId);
+                    target.dispatchEvent(new Event('input', { bubbles: true }));
                     target.focus();
                 });
                 item.append(text, choose);
@@ -181,6 +263,7 @@
     const status = review.querySelector('[data-transcript-status]');
     const results = review.querySelector('[data-transcript-results]');
     const rows = review.querySelector('[data-transcript-rows]');
+    const selectAll = review.querySelector('[data-select-all]');
     const confirm = review.querySelector('[data-confirm-transcript]');
     const add = review.querySelector('[data-add-transcript]');
     let request;
@@ -188,7 +271,15 @@
     function selectedRows() {
         return [...rows.children].filter(row => row.querySelector('[data-select-row]').checked);
     }
+    function batchCheckboxes() {
+        return [...rows.querySelectorAll('[data-select-row][data-batch-ready]')];
+    }
     function updateAdd() {
+        const eligible = batchCheckboxes();
+        const checked = eligible.filter(box => box.checked).length;
+        selectAll.checked = eligible.length > 0 && checked === eligible.length;
+        selectAll.indeterminate = checked > 0 && checked < eligible.length;
+        selectAll.disabled = !eligible.length;
         add.disabled = !confirm.checked || !selectedRows().length;
     }
     function resetRows() {
@@ -204,7 +295,7 @@
         if (iframe.getAttribute('src') !== selected.dataset.preview) iframe.src = selected.dataset.preview;
         openLink.href = selected.dataset.preview;
         extract.disabled = selected.dataset.extractable !== 'yes';
-        status.textContent = extract.disabled ? 'Extraction requires a verified PDF. Use the preview to enter these modules manually.' : '';
+        status.textContent = extract.disabled ? 'Extraction requires a verified searchable PDF, Excel workbook or CSV. Use the preview to enter these modules manually.' : '';
     }
 
     function candidate(values, index) {
@@ -225,9 +316,14 @@
         const checkbox = document.createElement('input');
         checkbox.type = 'checkbox';
         checkbox.dataset.selectRow = '';
+        const exists = mappingRows().some(row => [field(row, 'source_code'), ...row.querySelectorAll('[data-source-field="source_code"]')]
+            .some(input => input.value.trim().toUpperCase() === values.source_code.toUpperCase()));
+        checkbox.disabled = exists;
+        if (!exists && !values.repeated && !values.missing.length) checkbox.dataset.batchReady = '';
         label.append(checkbox, ` Include row ${index + 1} · ${values.source_code}`);
         content.append(label);
         const issues = [...values.missing];
+        if (exists) issues.push('Already in the assessment');
         if (values.repeated) issues.push('Repeated module code · confirm the correct attempt');
         if (issues.length) {
             const warning = document.createElement('p');
@@ -247,7 +343,11 @@
             fieldLabel.append(caption, input);
             fields.append(fieldLabel);
         }
-        content.append(fields);
+        const scale = document.createElement('input');
+        scale.type = 'hidden';
+        scale.dataset.transcriptValue = 'source_scale';
+        scale.value = values.source_scale ?? '';
+        content.append(fields, scale);
         details.addEventListener('input', () => {
             updateLabel(fields.querySelector('[data-transcript-value="source_code"]').value,
                 fields.querySelector('[data-transcript-value="source_title"]').value);
@@ -266,9 +366,13 @@
         try {
             const data = await post(review.dataset.extractUrl, { document_id: documentSelect.value }, extraction.signal);
             if (extraction.signal.aborted) return;
-            rows.append(...data.rows.map(candidate));
+            rows.append(...data.rows.map((row, index) => candidate({ ...row, source_scale: data.scale }, index)));
+            for (const key of ['study_from', 'study_to', 'prior_study_status', 'source_cgpa']) {
+                if (data[key] && !form.elements[key].value) form.elements[key].value = data[key];
+            }
             results.hidden = false;
-            status.textContent = `${data.rows.length} transcript rows found. Select the rows to add.`
+            updateAdd();
+            status.textContent = `${data.rows.length} transcript rows found. Bulk selection includes readable rows that are not already in the assessment. Review flagged rows individually.`
                 + (data.skipped ? ` ${data.skipped} possible rows were skipped because their columns could not be read safely.` : '');
         } catch (error) {
             if (!extraction.signal.aborted) status.textContent = error.message;
@@ -280,13 +384,19 @@
         confirm.checked = false;
         updateAdd();
     });
+    selectAll.addEventListener('change', () => {
+        for (const box of batchCheckboxes()) box.checked = selectAll.checked;
+        confirm.checked = false;
+        updateAdd();
+    });
     confirm.addEventListener('change', updateAdd);
     add.addEventListener('click', () => {
         if (!confirm.checked) return;
         const values = selectedRows().map(row => Object.fromEntries([...row.querySelectorAll('[data-transcript-value]')]
             .map(input => [input.dataset.transcriptValue, input.value.trim()])));
         const codes = values.map(row => row.source_code.toUpperCase());
-        const existing = new Set([...container.children].map(row => field(row, 'source_code').value.trim().toUpperCase()));
+        const existing = new Set(mappingRows().flatMap(row =>
+            [field(row, 'source_code'), ...row.querySelectorAll('[data-source-field="source_code"]')].map(input => input.value.trim().toUpperCase())));
         const emptyRow = container.children.length === 1 && [...container.firstElementChild.querySelectorAll('[data-field]')]
             .every(input => ['decision', 'credit_kind'].includes(input.dataset.field)
                 || (input.dataset.field === 'exempted_credits' ? Number(input.value) === 0 : !input.value.trim()));
@@ -310,7 +420,7 @@
         confirm.checked = false;
         results.hidden = !rows.children.length;
         updateAdd();
-        status.textContent = `${inserted.length} modules added for review. Choose a target module and enter the grading scale and decision for each one.`;
+        status.textContent = `${inserted.length} modules added for review. Save the extracted rows as a draft or continue mapping them to RU modules.`;
         inserted[0].querySelector('summary').focus();
     });
     updateDocument();

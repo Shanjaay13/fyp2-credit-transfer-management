@@ -127,8 +127,9 @@ class RolePlanningController extends Controller
             $version = $case->personalPlans()->lockForUpdate()->findOrFail($plan->id);
             $mappings = $version->assessment?->rows()->with('module')->get() ?? collect();
             if ($version->published_at || ! isset($version->inputs['portal_version']) || ! in_array($version->status, ['draft', 'approved'], true)
-                || ! $case->personalPlanMatches($version) || ! $case->pic?->isPD() || ! AcademicScope::includes($case->pic, $case->program_code)) {
-                throw ValidationException::withMessages(['note' => 'Choose a current unpublished plan with an assigned Programme Director.']);
+                || ! $case->personalPlanMatches($version) || ! $case->pic?->isDeanPD()
+                || $case->assigned_pic_id === $request->user()->id || ! AcademicScope::includes($case->pic, $case->program_code)) {
+                throw ValidationException::withMessages(['note' => 'Choose a current unpublished plan assigned to another academic reviewer.']);
             }
             if (! array_key_exists($data['module_code'], $this->reviewModules($version, $mappings))) {
                 throw ValidationException::withMessages(['module_code' => 'Choose a module from this plan or its assessment.']);
@@ -141,18 +142,20 @@ class RolePlanningController extends Controller
         });
 
         return redirect()->route('personal-plans.review', $application)
-            ->with('success', 'Module note sent to the Programme Director’s queue.');
+            ->with('success', 'Module note sent to the assigned reviewer’s queue.');
     }
 
     public function resolveNote(Request $request, Application $application, StudyPlanReviewNote $note)
     {
-        abort_unless($request->user()->isPD(), 403);
+        abort_unless($request->user()->isDeanPD(), 403);
         $this->access($request, $application);
+        abort_unless($application->assigned_pic_id === $request->user()->id, 403);
         abort_unless($note->application_id === $application->id, 404);
         $data = $request->validate(['resolution' => 'required|string|max:2000']);
         DB::transaction(function () use ($request, $application, $note, $data) {
             $case = Application::lockForUpdate()->findOrFail($application->id);
             $this->access($request, $case);
+            abort_unless($case->assigned_pic_id === $request->user()->id, 403);
             $open = $case->planReviewNotes()->lockForUpdate()->findOrFail($note->id);
             if ($open->resolved_at) {
                 return;

@@ -22,6 +22,7 @@ class TranscriptReader
         $skipped = 0;
         $lines = array_values($sheet['rows']);
         $scale = null;
+        $metadata = [];
         $normalise = fn ($name) => mb_convert_case(trim(preg_replace('/\s+/u', ' ', $name)), MB_CASE_FOLD);
         foreach ($lines as $line) {
             $text = implode(' ', $line);
@@ -31,6 +32,16 @@ class TranscriptReader
             }
             if ($scale === null && preg_match('/(?:grading|grade) scale[^:]{0,32}:\s*(\d(?:\.\d{1,2})?\s*GPA|letter grades|percentage)/i', $text, $match)) {
                 $scale = $match[1];
+            }
+            if (preg_match('/^CGPA(?: obtained)?\s*:?\s*(\d{1,2}(?:\.\d{1,2})?(?:\s*\/\s*\d{1,2}(?:\.\d{1,2})?)?)$/i', trim($text), $match)) {
+                $metadata['source_cgpa'] = $match[1];
+            }
+            if (preg_match('/^(?:prior study status|study status|status)\s*:?\s*(completed|partially completed|withdrawn)$/i', trim($text), $match)) {
+                $metadata['prior_study_status'] = str_replace(' ', '_', strtolower($match[1]));
+            }
+            if (preg_match('/^(?:study period|period of study|year)\s*:?\s*(\d{4}-(?:0[1-9]|1[0-2]))\s+to\s+(\d{4}-(?:0[1-9]|1[0-2]))$/i', trim($text), $match)
+                && $match[1] <= $match[2]) {
+                [$metadata['study_from'], $metadata['study_to']] = [$match[1], $match[2]];
             }
         }
         for ($index = 0; $index < count($lines); $index++) {
@@ -84,7 +95,7 @@ class TranscriptReader
         }
         unset($row);
 
-        return ['rows' => $rows, 'skipped' => $skipped] + ($scale ? ['scale' => $scale] : []);
+        return ['rows' => $rows, 'skipped' => $skipped] + ($scale ? ['scale' => $scale] : []) + $metadata;
     }
 
     private function headings(array $line): array
