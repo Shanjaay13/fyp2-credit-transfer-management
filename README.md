@@ -65,19 +65,19 @@ Extraction, candidate ranking, policy validation, scheduling and awards run with
 
 The optional planning helper is disabled by default. With `LOCAL_PLANNING_AI=true` and `qwen3:8b` served by Ollama on the same machine, it can reorder already verified planning facts. Laravel owns the displayed wording and requires the response to contain each supplied identifier exactly once. It uses the default order when Ollama is unavailable or the response is invalid. Transcript content and syllabus excerpts do not enter that request. See the [Qwen3-8B model card](https://huggingface.co/Qwen/Qwen3-8B).
 
-### Connect a hosted Qwen3-8B API
+### Connect Groq on its free plan
 
-Use an HTTPS OpenAI-compatible endpoint that serves the exact Qwen3-8B model. Enter these settings in the application's private `.env`. Use the full chat completions URL and the model identifier provided by the host.
+Use a [Groq API key](https://console.groq.com/keys) from a free-plan organisation and enter these settings in the application's private `.env`. Groq lists Qwen 3.8 27B in its [free-plan rate limits](https://console.groq.com/docs/rate-limits).
 
 ```dotenv
 LOCAL_PLANNING_AI=true
 PLANNING_AI_DRIVER=hosted
-PLANNING_AI_API_URL=https://your-host.example/v1/chat/completions
+PLANNING_AI_API_URL=https://api.groq.com/openai/v1/chat/completions
 PLANNING_AI_API_KEY=
-PLANNING_AI_API_MODEL=Qwen/Qwen3-8B
+PLANNING_AI_API_MODEL=qwen/qwen3.8-27b
 ```
 
-Set the token privately. Run `php artisan config:clear` and `php artisan portal:check-planning-ai` to confirm the hosted model responds. Hosted requests contain only fixed planning categories and generated identifiers. Transcript text, syllabus excerpts, student details, dates and staff notes stay in the portal. Hosting requires a provider account with an available endpoint.
+Set the token privately. Run `php artisan config:clear` and `php artisan portal:check-planning-ai` to confirm the hosted model responds. Hosted requests contain only fixed planning categories and generated identifiers. Transcript text, syllabus excerpts, student details, dates and staff notes stay in the portal. Other OpenAI-compatible providers can use their own HTTPS chat completions URL, key and model identifier.
 
 ### Connect Qwen3-8B with Ollama
 

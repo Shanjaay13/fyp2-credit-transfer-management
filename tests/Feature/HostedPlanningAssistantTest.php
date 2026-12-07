@@ -38,4 +38,28 @@ class HostedPlanningAssistantTest extends TestCase
         $this->assertSame([['summary', 'student-123'], false], $assistant->order('case-123', $facts));
         Http::assertSentCount(3);
     }
+
+    public function test_groq_qwen_uses_json_mode_without_reasoning(): void
+    {
+        $url = 'https://api.groq.com/openai/v1/chat/completions';
+        config([
+            'planning_assistant.enabled' => true,
+            'planning_assistant.driver' => 'hosted',
+            'planning_assistant.hosted.url' => $url,
+            'planning_assistant.hosted.token' => 'test-key',
+            'planning_assistant.hosted.model' => 'qwen/qwen3.8-27b',
+        ]);
+        Http::preventStrayRequests();
+        Http::fake([$url => Http::response([
+            'choices' => [['message' => ['content' => '{"order":["item_2","item_1"]}']]],
+        ])]);
+
+        $this->artisan('portal:check-planning-ai')->assertSuccessful();
+        Http::assertSent(fn ($request) => $request->url() === $url
+            && $request['model'] === 'qwen/qwen3.8-27b'
+            && $request['reasoning_effort'] === 'none'
+            && $request['response_format'] === ['type' => 'json_object']
+            && $request['max_completion_tokens'] === 512);
+    }
+
 }

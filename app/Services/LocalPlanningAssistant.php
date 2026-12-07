@@ -84,16 +84,24 @@ class LocalPlanningAssistant
             };
         }
 
+        $model = config('planning_assistant.hosted.model');
+        $groqQwen = strtolower($parts['host']) === 'api.groq.com' && $model === 'qwen/qwen3.8-27b';
+        $options = $groqQwen ? [
+            'max_completion_tokens' => 512,
+            'reasoning_effort' => 'none',
+            'response_format' => ['type' => 'json_object'],
+        ] : ['max_tokens' => 512];
+
         $response = Http::acceptJson()->withToken($token)->connectTimeout(2)->timeout(12)
             ->withOptions(['allow_redirects' => false])
             ->post($endpoint, [
-                'model' => config('planning_assistant.hosted.model'),
+                'model' => $model,
                 'stream' => false,
                 'temperature' => 0,
-                'max_tokens' => 512,
+                ...$options,
                 'messages' => [
                     ['role' => 'system', 'content' => 'Prioritise planning categories. Put blockers and pending decisions first. Return only a JSON object with an order array containing each supplied ID exactly once.'],
-                    ['role' => 'user', 'content' => json_encode($categories, JSON_THROW_ON_ERROR)."\n/no_think"],
+                    ['role' => 'user', 'content' => json_encode($categories, JSON_THROW_ON_ERROR).($groqQwen ? '' : "\n/no_think")],
                 ],
             ]);
         $content = $response->successful() ? $response->json('choices.0.message.content') : null;
