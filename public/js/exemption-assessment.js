@@ -90,6 +90,7 @@
         row.open = false;
         updateMappingLabel(row);
         row.querySelector('[data-suggestion-result]').replaceChildren();
+        row.querySelector('[data-syllabus-status]')?.replaceChildren();
         container.append(row);
         return row;
     }
@@ -169,6 +170,36 @@
             }
             return;
         }
+        const syllabusButton = event.target.closest('[data-read-syllabus]');
+        if (syllabusButton) {
+            const status = row.querySelector('[data-syllabus-status]');
+            const document = row.querySelector('[data-syllabus-document]');
+            const documentId = document.value;
+            syllabusButton.disabled = true;
+            status.textContent = 'Reading syllabus…';
+            try {
+                const data = await post(form.dataset.syllabusUrl, {document_id: documentId});
+                if (!row.isConnected || document.value !== documentId) return;
+                const codes = [field(row, 'source_code').value, ...[...row.querySelectorAll('[data-source-field="source_code"]')].map(input => input.value)]
+                    .map(code => code.trim().toUpperCase()).filter(Boolean);
+                if (data.module_code && codes.length && !codes.includes(data.module_code)) {
+                    status.textContent = 'The syllabus code is ' + data.module_code + '. Check that it belongs to one of the source modules in this row.';
+                    return;
+                }
+                for (const key of ['source_outline', 'source_outcomes']) {
+                    const input = row.querySelector(`[data-match-context="${key}"]`);
+                    if (!input.value.trim() && data[key]) input.value = data[key];
+                }
+                status.textContent = data.truncated
+                    ? 'Long sections were shortened. Check the excerpts against the original syllabus.'
+                    : 'Review the excerpts against the syllabus. Text already entered in either field has been kept.';
+            } catch (error) {
+                status.textContent = error.message || 'The syllabus could not be read. Enter the excerpts from the original file.';
+            } finally {
+                syllabusButton.disabled = false;
+            }
+            return;
+        }
         const button = event.target.closest('[data-suggest]');
         if (!button) return;
         const result = row.querySelector('[data-suggestion-result]');
@@ -177,10 +208,14 @@
             source_code: field(row, 'source_code').value,
             source_title: field(row, 'source_title').value,
             source_credits: field(row, 'source_credits').value,
+            components: [...row.querySelectorAll('[data-source-component]')].map(component => {
+                const {source_title, source_credits} = readFields(component, 'source-field');
+                return {source_title, source_credits};
+            }),
             ...Object.fromEntries([...row.querySelectorAll('[data-match-context]')].map(input => [input.dataset.matchContext, input.value.trim()]))
         });
         const payload = matchInput();
-        const matchesCurrentRow = () => Object.entries(matchInput()).every(([key, value]) => payload[key] === value);
+        const matchesCurrentRow = () => JSON.stringify(matchInput()) === JSON.stringify(payload);
         result.textContent = 'Finding module matches…';
         button.disabled = true;
         try {
@@ -200,6 +235,7 @@
             }
             for (const match of data.suggestions || []) {
                 const evidence = [`${match.code} · ${match.title}`, `Receiving credits: ${match.credits} (${match.credit_match ? 'match' : 'differ'})`];
+                if (match.source_count > 1) evidence.push(`Combined original credits: ${match.source_credit_total} before policy conversion`);
                 if (match.precedent) evidence.push('An approved precedent matches this source module.');
                 if (match.title_similarity) evidence.push(`Shared title words: ${match.title_similarity}%`);
                 for (const [key, label] of [['outline_match', 'Outline'], ['outcome_match', 'Learning outcomes']]) {

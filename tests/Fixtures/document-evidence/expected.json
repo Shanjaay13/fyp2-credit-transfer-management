@@ -1,0 +1,123 @@
+{
+  "transcripts": {
+    "northmere-transcript.csv": [
+      [
+        "NM101",
+        "Algorithmic Problem Solving",
+        2,
+        "A"
+      ],
+      [
+        "NM102",
+        "Programming Practice",
+        1,
+        "B+"
+      ],
+      [
+        "NM201",
+        "Database Design",
+        3,
+        "A-"
+      ]
+    ],
+    "larkstone-transcript.xlsx": [
+      [
+        "LT101",
+        "Computational Problem Solving",
+        2,
+        "A"
+      ],
+      [
+        "LT102",
+        "Applied Data Structures",
+        1,
+        "B+"
+      ],
+      [
+        "LT201",
+        "Relational Data Design",
+        3,
+        "A-"
+      ]
+    ],
+    "harbourvale-transcript.pdf": [
+      [
+        "HV101",
+        "Computation and Logic",
+        3,
+        "A"
+      ],
+      [
+        "HV110",
+        "Foundations of Data Management",
+        4,
+        "B+"
+      ],
+      [
+        "HV220",
+        "Digital Systems Workshop",
+        3,
+        "B"
+      ]
+    ],
+    "ridgecairn-transcript.pdf": [
+      [
+        "RC101",
+        "Data Structures and Search",
+        5,
+        "82%"
+      ],
+      [
+        "RC102",
+        "Software Construction",
+        5,
+        "76%"
+      ],
+      [
+        "RC115",
+        "Applied Mathematics",
+        6,
+        "68%"
+      ]
+    ],
+    "northmere-retakes.csv": [
+      [
+        "NM101",
+        "Algorithmic Problem Solving",
+        2,
+        "F"
+      ],
+      [
+        "NM101",
+        "Algorithmic Problem Solving",
+        2,
+        "B"
+      ],
+      [
+        "NM205",
+        "Independent Research",
+        null,
+        "Pending"
+      ]
+    ]
+  },
+  "syllabi": {
+    "northmere-syllabus.docx": [
+      "NM101",
+      "variables control flow functions arrays debugging",
+      "design algorithms implement functions test programs"
+    ],
+    "harbourvale-syllabus.pdf": [
+      "HV110",
+      "relational modelling normalisation SQL JOIN queries",
+      "design relational schemas construct SQL JOIN queries"
+    ],
+    "larkstone-syllabus.docx": [
+      "LT102",
+      "arrays linked lists hashing searching",
+      "implement linked lists analyse search complexity"
+    ]
+  },
+  "reject_transcript": "whitecrest-scanned-transcript.pdf",
+  "reject_syllabus": "whitecrest-narrative-syllabus.docx"
+}

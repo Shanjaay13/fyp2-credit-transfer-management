@@ -14,6 +14,7 @@ use App\Services\ExemptionTemplateReader;
 use App\Services\ExemptionWorksheet;
 use App\Services\IntakeRotation;
 use App\Services\ModuleMappingSuggestions;
+use App\Services\SyllabusEvidenceReader;
 use App\Services\TranscriptReader;
 use App\Services\TransferReviewQueue;
 use Illuminate\Http\Request;
@@ -171,11 +172,13 @@ class ExemptionAssessmentController extends Controller
         $application = $this->application($application);
         $d = $r->validate(['study_plan_id' => 'required|integer', 'intake_track' => 'nullable|string|regex:/^[A-Z0-9_-]{1,20}$/',
             'source_code' => 'nullable|string|max:100', 'source_title' => 'required|string|max:255', 'source_credits' => 'required|numeric|min:0.01|max:100',
-            'source_outline' => 'nullable|string|max:4000', 'source_outcomes' => 'nullable|string|max:4000']);
+            'source_outline' => 'nullable|string|max:4000', 'source_outcomes' => 'nullable|string|max:4000',
+            'components' => 'sometimes|array|list|max:9', 'components.*' => 'required|array:source_title,source_credits',
+            'components.*.source_title' => 'required|string|max:255', 'components.*.source_credits' => 'required|numeric|min:0.01|max:100']);
         $plan = $this->plan($application, (int) $d['study_plan_id'], $d['intake_track'] ?? null);
         $modules = $plan->modules->keyBy('id');
         $precedents = collect();
-        if (filled($application->source_institution) && filled($application->source_qualification) && filled($d['source_code'] ?? null)) {
+        if (empty($d['components']) && filled($application->source_institution) && filled($application->source_qualification) && filled($d['source_code'] ?? null)) {
             $precedents = CreditPrecedent::where('program_code', $application->program_code)
                 ->where('institution', $application->source_institution)
                 ->where('study_plan_id', $plan->id)
@@ -221,6 +224,23 @@ class ExemptionAssessmentController extends Controller
 
         $result = $reader->read($disk->path($document->path), $extension, $application->name);
         AuditLog::log($request->user()->id, 'Transcript rows extracted for review', 'Application #'.$application->id.', document #'.$document->id);
+
+        return response()->json($result)->header('Cache-Control', 'private, no-store');
+    }
+
+    public function extractSyllabus(Request $request, Application $application, SyllabusEvidenceReader $reader)
+    {
+        $application = $this->application($application);
+        $data = $request->validate(['document_id' => 'required|integer']);
+        $document = $application->documents()->where('kind', 'syllabus')->whereNotNull('verified_at')->findOrFail($data['document_id']);
+        $disk = Storage::disk('local');
+        $extension = strtolower(pathinfo($document->original_name, PATHINFO_EXTENSION));
+        if (! $disk->fileExists($document->path) || ! in_array($extension, ['pdf', 'docx'], true)) {
+            throw ValidationException::withMessages(['syllabus' => 'Choose a verified searchable PDF or Word syllabus.']);
+        }
+
+        $result = $reader->read($disk->path($document->path), $extension);
+        AuditLog::log($request->user()->id, 'Syllabus excerpts extracted for review', 'Application #'.$application->id.', document #'.$document->id);
 
         return response()->json($result)->header('Cache-Control', 'private, no-store');
     }

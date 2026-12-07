@@ -201,6 +201,7 @@ Route::middleware(['auth', 'mfa'])->group(function () {
     Route::post('/exemptions/{application}/import-form', [ExemptionAssessmentController::class, 'importForm'])->name('exemptions.import-form');
     Route::post('/exemptions/{application}/extract-transcript', [ExemptionAssessmentController::class, 'extractTranscript'])
         ->middleware('throttle:10,1')->name('exemptions.extract-transcript');
+    Route::post('/exemptions/{application}/extract-syllabus', [ExemptionAssessmentController::class, 'extractSyllabus'])->middleware('throttle:20,1')->name('exemptions.extract-syllabus');
     Route::get('/exemptions/{application}/export/{format}', [ExemptionAssessmentController::class, 'export'])->name('exemptions.export');
     Route::get('/exemptions/{application}', [ExemptionAssessmentController::class, 'show'])->name('exemptions.show');
     Route::post('/exemptions/{application}', [ExemptionAssessmentController::class, 'store'])->name('exemptions.store');

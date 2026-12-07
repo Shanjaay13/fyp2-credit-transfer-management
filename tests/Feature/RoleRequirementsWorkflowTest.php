@@ -432,7 +432,8 @@ class RoleRequirementsWorkflowTest extends TestCase
             ->assertRedirect()->assertSessionHasNoErrors();
         Mail::shouldReceive('raw')->once()->andReturnNull();
         $this->post(route('portal.cases.assign', $case), ['pic_id' => $dean->id])->assertRedirect()->assertSessionHasNoErrors();
-        $this->post($upload, ['kind' => 'syllabus', 'document' => UploadedFile::fake()->create('syllabus.pdf', 2, 'application/pdf')])
+        $this->post($upload, ['kind' => 'syllabus', 'document' => UploadedFile::fake()->createWithContent('outline.docx',
+            file_get_contents(__DIR__.'/../Fixtures/document-evidence/northmere-syllabus.docx'))])
             ->assertRedirect()->assertSessionHasNoErrors();
         $assessment = $case->assessments()->sole();
         $this->assertDatabaseMissing('application_documents', ['application_id' => $case->id, 'kind' => 'credit_transfer']);
@@ -448,6 +449,14 @@ class RoleRequirementsWorkflowTest extends TestCase
             ->assertSee('Download exemption form (Excel)')->assertSee('Alternate track seminar');
         $this->get(route('exemptions.index'))->assertOk()->assertSee($case->name);
         $this->get(route('exemptions.show', [$case, 'embedded' => 1]))->assertOk()->assertSee('Alternate track seminar');
+        $syllabus = $case->documents()->where('kind', 'syllabus')->sole();
+        $extract = route('exemptions.extract-syllabus', $case);
+        $this->postJson($extract, ['document_id' => $syllabus->id])->assertNotFound();
+        $this->actingAs($officer)->post(route('portal.cases.documents.verify', [$case, $syllabus]))->assertRedirect();
+        $this->actingAs($pd)->postJson($extract, ['document_id' => $syllabus->id])->assertNotFound();
+        $this->actingAs($dean)->postJson($extract, ['document_id' => $syllabus->id])->assertOk()
+            ->assertJsonPath('module_code', 'NM101')->assertJsonPath('source_outcomes', 'design algorithms implement functions test programs');
+        $this->get($url)->assertOk()->assertSee('Extract syllabus excerpts');
         $row = ['source_code' => 'OLD101', 'source_title' => 'Programming Part One', 'source_grade' => 'A',
             'source_credits' => 2, 'source_scale' => 'letter grades', 'module_id' => $first->id, 'mapped_grade' => 'EX',
             'credit_kind' => 'credit', 'decision' => 'recommend', 'exempted_credits' => 3, 'rationale' => 'Jointly covers the learning outcomes.',

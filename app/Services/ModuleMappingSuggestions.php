@@ -13,13 +13,16 @@ class ModuleMappingSuggestions
         $catalogue = DB::table('module_mapping_evidence')->where('study_plan_id', $plan->id)->get()->keyBy('module_id');
         $outline = $source['source_outline'] ?? '';
         $outcomes = $source['source_outcomes'] ?? '';
-        $candidates = $plan->modules->map(function ($module) use ($source, $outline, $outcomes, $catalogue, $precedents) {
+        $sources = [$source, ...($source['components'] ?? [])];
+        $combinedCredits = array_sum(array_column($sources, 'source_credits'));
+        $candidates = $plan->modules->map(function ($module) use ($sources, $combinedCredits, $outline, $outcomes, $catalogue, $precedents) {
             $evidence = $catalogue->get($module->id);
-            $title = $this->compare($source['source_title'], $module->module_name);
+            $title = collect($sources)->map(fn ($item) => $this->compare($item['source_title'], $module->module_name))
+                ->sortByDesc('percent')->first();
             $outlineMatch = $this->compare($outline, $evidence?->outline);
             $outcomeMatch = $this->compare($outcomes, $evidence?->learning_outcomes);
-            $creditMatch = abs((float) $module->credit_hours - (float) $source['source_credits']) < .001;
-            $precedent = $precedents->firstWhere('module_id', $module->id);
+            $creditMatch = abs((float) $module->credit_hours - $combinedCredits) < .001;
+            $precedent = count($sources) === 1 ? $precedents->firstWhere('module_id', $module->id) : null;
             $missing = array_values(array_filter([
                 blank($outline) ? 'Previous module outline excerpt' : null,
                 blank($outcomes) ? 'Previous learning outcomes excerpt' : null,
@@ -30,7 +33,7 @@ class ModuleMappingSuggestions
                 + .3 * ($outlineMatch['percent'] ?? 0) + .4 * ($outcomeMatch['percent'] ?? 0) + ($creditMatch ? 10 : 0);
 
             return ['module_id' => $module->id, 'code' => $module->module_code, 'title' => $module->module_name,
-                'credits' => $module->credit_hours, 'title_similarity' => $title['percent'] ?? 0, 'credit_match' => $creditMatch,
+                'credits' => $module->credit_hours, 'source_credit_total' => $combinedCredits, 'source_count' => count($sources), 'title_similarity' => $title['percent'] ?? 0, 'credit_match' => $creditMatch,
                 'outline_match' => $outlineMatch, 'outcome_match' => $outcomeMatch, 'precedent' => $precedent !== null,
                 'source_reference' => $evidence?->source_reference, 'missing' => $missing, 'score' => $score,
                 'has_match' => $precedent || $title['terms'] || $outlineMatch['terms'] || $outcomeMatch['terms']];
