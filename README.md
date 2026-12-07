@@ -63,11 +63,11 @@ At review, the application checks the combined converted credit budget, the rece
 
 Extraction, candidate ranking, policy validation, scheduling and awards run without a language model. The FYP project did not train or fine-tune a model.
 
-The optional planning helper is disabled by default. With `LOCAL_PLANNING_AI=true` and `qwen3:8b` served by Ollama on the same machine, it can reorder already verified planning facts. Laravel owns the displayed wording and requires the response to contain each supplied identifier exactly once. It uses the default order when Ollama is unavailable or the response is invalid. Transcript content and syllabus excerpts do not enter that request. See the [Qwen3-8B model card](https://huggingface.co/Qwen/Qwen3-8B).
+New installations created from `.env.example` use the Groq configuration below. Supply a private API key to enable live requests. Laravel owns the displayed wording and requires the response to contain each supplied identifier exactly once. It uses the default order when the key is missing, the provider is unavailable or the response is invalid. Transcript content and syllabus excerpts do not enter that request. See the [Qwen3-8B model card](https://huggingface.co/Qwen/Qwen3-8B).
 
 ### Connect Groq on its free plan
 
-Use a [Groq API key](https://console.groq.com/keys) from a free-plan organisation and enter these settings in the application's private `.env`. Groq lists Qwen 3.8 27B in its [free-plan rate limits](https://console.groq.com/docs/rate-limits).
+Use a [Groq API key](https://console.groq.com/keys) from a free-plan organisation and fill in `PLANNING_AI_API_KEY` in the application's private `.env`. The other settings are prefilled in `.env.example`. Groq lists Qwen 3.8 27B in its [free-plan rate limits](https://console.groq.com/docs/rate-limits).
 
 ```dotenv
 LOCAL_PLANNING_AI=true
