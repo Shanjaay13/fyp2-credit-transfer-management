@@ -59,15 +59,29 @@ Add each original module as a separate source in the same mapping row. Keep ever
 
 At review, the application checks the combined converted credit budget, the receiving module credit cap, failing grades and reuse of any source component. The formal award workflow applies the configured programme or cohort policy, including passing grades, transfer category, excluded modules, applicable prior-study limits, total transfer limits and residency. Scope, depth and coverage still require academic review. Approved awards, published plans and confirmed university results have distinct roles in progression and credit accounting.
 
-## Optional local planning assistant
+## Optional planning assistant
 
 Extraction, candidate ranking, policy validation, scheduling and awards run without a language model. The FYP project did not train or fine-tune a model.
 
 The optional planning helper is disabled by default. With `LOCAL_PLANNING_AI=true` and `qwen3:8b` served by Ollama on the same machine, it can reorder already verified planning facts. Laravel owns the displayed wording and requires the response to contain each supplied identifier exactly once. It uses the default order when Ollama is unavailable or the response is invalid. Transcript content and syllabus excerpts do not enter that request. See the [Qwen3-8B model card](https://huggingface.co/Qwen/Qwen3-8B).
 
-### Connect Qwen3-8B
+### Connect a hosted Qwen3-8B API
 
-Install [Ollama](https://ollama.com/download) on the same machine as the portal. Open Ollama, or run `ollama serve` if you use the command line only. Then run `ollama pull qwen3:8b`. Set `LOCAL_PLANNING_AI=true` in the portal's private `.env` and run:
+Use an HTTPS OpenAI-compatible endpoint that serves the exact Qwen3-8B model. Enter these settings in the application's private `.env`. Use the full chat completions URL and the model identifier provided by the host.
+
+```dotenv
+LOCAL_PLANNING_AI=true
+PLANNING_AI_DRIVER=hosted
+PLANNING_AI_API_URL=https://your-host.example/v1/chat/completions
+PLANNING_AI_API_KEY=
+PLANNING_AI_API_MODEL=Qwen/Qwen3-8B
+```
+
+Set the token privately. Run `php artisan config:clear` and `php artisan portal:check-planning-ai` to confirm the hosted model responds. Hosted requests contain only fixed planning categories and generated identifiers. Transcript text, syllabus excerpts, student details, dates and staff notes stay in the portal. Hosting requires a provider account with an available endpoint.
+
+### Connect Qwen3-8B with Ollama
+
+Install [Ollama](https://ollama.com/download) on the same machine as the portal. Open Ollama, or run `ollama serve` if you use the command line only. Then run `ollama pull qwen3:8b`. Set `LOCAL_PLANNING_AI=true` and `PLANNING_AI_DRIVER=ollama` in the portal's private `.env` and run:
 
 ```sh
 php artisan config:clear

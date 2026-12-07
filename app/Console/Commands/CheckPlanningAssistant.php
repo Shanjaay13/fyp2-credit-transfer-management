@@ -9,7 +9,7 @@ class CheckPlanningAssistant extends Command
 {
     protected $signature = 'portal:check-planning-ai';
 
-    protected $description = 'Check the local Qwen planning assistant with fictional facts';
+    protected $description = 'Check the Qwen planning assistant with fictional facts';
 
     public function handle(LocalPlanningAssistant $assistant): int
     {
@@ -19,14 +19,21 @@ class CheckPlanningAssistant extends Command
             return self::FAILURE;
         }
 
+        $hosted = config('planning_assistant.driver') === 'hosted';
+        if ($hosted && (blank(config('planning_assistant.hosted.url')) || blank(config('planning_assistant.hosted.token')))) {
+            $this->error('Set PLANNING_AI_API_URL and PLANNING_AI_API_KEY in the portal .env.');
+
+            return self::FAILURE;
+        }
+
         [, $usedModel] = $assistant->order('revision', [
             'summary' => 'verified schedule',
             'blocker' => 'unresolved module placement',
         ]);
 
-        $model = config('planning_assistant.model');
+        $model = config($hosted ? 'planning_assistant.hosted.model' : 'planning_assistant.model');
         if (! $usedModel) {
-            $this->error("The portal received no valid response from {$model}. Check that Ollama is running and the model is installed.");
+            $this->error("The portal received no valid response from {$model}. Check the configured endpoint, credentials and model availability.");
 
             return self::FAILURE;
         }
