@@ -9,4 +9,4 @@ Credit Transfer Management System by Shanjaay A/L Sivaniswaran, Raffles Universi
 - [Fictional evidence test pack (ZIP)](FYP2_Fictional_Evidence_Test_Pack.zip)
 - [Download the latest source code (ZIP)](https://github.com/Shanjaay13/fyp2-credit-transfer-management/blob/main/sourcecode.zip?raw=true)
 
-The [repository README](../README.md) contains the setup instructions.
+Appendix H.4 records the hosted Groq model, the privacy boundary and the live connection check. The [repository README](../README.md) contains the setup instructions.

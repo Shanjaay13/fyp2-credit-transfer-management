@@ -79,6 +79,8 @@ PLANNING_AI_API_MODEL=qwen/qwen3.8-27b
 
 Set the token privately. Run `php artisan config:clear` and `php artisan portal:check-planning-ai` to confirm the hosted model responds. Hosted requests contain only fixed planning categories and generated identifiers. Transcript text, syllabus excerpts, student details, dates and staff notes stay in the portal. Other OpenAI-compatible providers can use their own HTTPS chat completions URL, key and model identifier.
 
+The FYP2 demonstration copy completed a live Groq Free-plan check on 7 December 2026. The portal accepted the model’s ordering of two fictional categories. The [updated report](submission/FYP2_Report.pdf#page=125) records the test and the limits of the model’s role.
+
 ### Connect Qwen3-8B with Ollama
 
 Install [Ollama](https://ollama.com/download) on the same machine as the portal. Open Ollama, or run `ollama serve` if you use the command line only. Then run `ollama pull qwen3:8b`. Set `LOCAL_PLANNING_AI=true` and `PLANNING_AI_DRIVER=ollama` in the portal's private `.env` and run:
@@ -98,7 +100,7 @@ Use the [fictional evidence fixtures and their expected values](tests/Fixtures/d
 php artisan test --compact --filter='EvidenceDocumentBenchmarkTest|RoleRequirementsWorkflowTest|TranscriptReaderTest|StudyPlanBlockersTest'
 ```
 
-The targeted GitHub checkout run passed **20 tests**. In the document benchmark, the parser recovered **15 of 15 transcript rows** and matched **60 of 60 expected fields** across five layouts, including a blank credit value. It matched **9 of 9 expected fields** across three labelled syllabi. The scanned table and unlabelled syllabus took the manual path. Both the renamed-module and combined-source examples ranked the expected target first in a fictional three-module catalogue. In the combined case, adding the second syllabus brought the shared learning-outcome vocabulary from 55% to 100% and the original credits from two to three. These results describe the included fixtures.
+The targeted checkout run passed **22 tests**, including hosted request validation and fallback checks. In the document benchmark, the parser recovered **15 of 15 transcript rows** and matched **60 of 60 expected fields** across five layouts, including a blank credit value. It matched **9 of 9 expected fields** across three labelled syllabi. The scanned table and unlabelled syllabus took the manual path. Both the renamed-module and combined-source examples ranked the expected target first in a fictional three-module catalogue. In the combined case, adding the second syllabus brought the shared learning-outcome vocabulary from 55% to 100% and the original credits from two to three. These results describe the included fixtures.
 
 The full-suite comparison on PHP 8.5 with in-memory SQLite exposed existing failures outside the focused checks. The base checkout had 172 assertion failures and 12 test errors. The updated checkout had the same failing test identities, and the five added benchmark tests passed.
 
