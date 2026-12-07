@@ -73,7 +73,7 @@ Use the [fictional evidence fixtures and their expected values](tests/Fixtures/d
 php artisan test --compact --filter='EvidenceDocumentBenchmarkTest|RoleRequirementsWorkflowTest|TranscriptReaderTest|StudyPlanBlockersTest'
 ```
 
-The targeted GitHub checkout run passed **20 tests**. In the document benchmark, the parser recovered **15 of 15 transcript rows** and matched **60 of 60 expected fields** across five layouts, including a blank credit value. It matched **9 of 9 expected fields** across three labelled syllabi. The scanned table and unlabelled syllabus took the manual path. Both the renamed-module and combined-source examples ranked the expected target first in a fictional three-module catalogue. These results describe the included fixtures.
+The targeted GitHub checkout run passed **20 tests**. In the document benchmark, the parser recovered **15 of 15 transcript rows** and matched **60 of 60 expected fields** across five layouts, including a blank credit value. It matched **9 of 9 expected fields** across three labelled syllabi. The scanned table and unlabelled syllabus took the manual path. Both the renamed-module and combined-source examples ranked the expected target first in a fictional three-module catalogue. In the combined case, adding the second syllabus brought the shared learning-outcome vocabulary from 55% to 100% and the original credits from two to three. These results describe the included fixtures.
 
 The full-suite comparison on PHP 8.5 with in-memory SQLite exposed existing failures outside the focused checks. The base checkout had 172 assertion failures and 12 test errors. The updated checkout had the same failing test identities, and the five added benchmark tests passed.
 

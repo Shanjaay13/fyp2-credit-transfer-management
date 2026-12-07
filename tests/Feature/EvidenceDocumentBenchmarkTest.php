@@ -77,7 +77,7 @@ class EvidenceDocumentBenchmarkTest extends TestCase
         $this->seed();
         $editor = User::factory()->create(['role_id' => 2]);
         foreach ([
-            'RU101' => ['Programming Fundamentals', 'variables control flow functions arrays debugging', 'design algorithms implement functions test programs'],
+            'RU101' => ['Programming Fundamentals', 'variables control flow functions arrays linked lists searching', 'design algorithms implement functions test programs linked lists analyse search complexity'],
             'RU102' => ['Databases', 'relational modelling normalisation SQL JOIN queries', 'design relational schemas construct SQL JOIN queries'],
             'RU103' => ['Programming for Web Systems', 'routing authentication controller templates', 'implement web routing'],
         ] as $code => [$title, $outline, $outcomes]) {
@@ -101,8 +101,14 @@ class EvidenceDocumentBenchmarkTest extends TestCase
 
         $first = $reader->read($this->fixture('northmere-syllabus.docx'), 'docx');
         $second = $reader->read($this->fixture('larkstone-syllabus.docx'), 'docx');
-        $group = $matcher->suggest($plan, [
-            'source_title' => 'Algorithmic Problem Solving', 'source_credits' => 2,
+        $primary = ['source_title' => 'Algorithmic Problem Solving', 'source_credits' => 2];
+        $standalone = $matcher->suggest($plan, $primary + $first, collect())[0];
+        $this->assertSame('RU101', $standalone['code']);
+        $this->assertFalse($standalone['credit_match']);
+        $this->assertSame(56, $standalone['outline_match']['percent']);
+        $this->assertSame(55, $standalone['outcome_match']['percent']);
+
+        $group = $matcher->suggest($plan, $primary + [
             'components' => [['source_title' => 'Applied Data Structures', 'source_credits' => 1]],
             'source_outline' => $first['source_outline']."\n".$second['source_outline'],
             'source_outcomes' => $first['source_outcomes']."\n".$second['source_outcomes'],
@@ -113,8 +119,8 @@ class EvidenceDocumentBenchmarkTest extends TestCase
         $this->assertSame(3, $group['source_credit_total']);
         $this->assertTrue($group['credit_match']);
         $this->assertFalse($group['precedent']);
-        $this->assertSame(60, $group['outline_match']['percent']);
-        $this->assertSame(55, $group['outcome_match']['percent']);
+        $this->assertSame(80, $group['outline_match']['percent']);
+        $this->assertSame(100, $group['outcome_match']['percent']);
     }
 
     private function reference(): array
