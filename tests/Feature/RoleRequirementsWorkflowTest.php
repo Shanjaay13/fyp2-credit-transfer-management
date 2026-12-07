@@ -748,7 +748,7 @@ class RoleRequirementsWorkflowTest extends TestCase
 
     public function test_local_assistant_accepts_only_valid_reordering_and_never_returns_model_text(): void
     {
-        config(['planning_assistant.enabled' => true]);
+        config(['planning_assistant.enabled' => true, 'planning_assistant.driver' => 'ollama']);
         Http::preventStrayRequests();
         Http::fake(['http://127.0.0.1:11434/api/chat' => Http::sequence()
             ->push(['message' => ['content' => '{"order":["notes","summary"]}']])
