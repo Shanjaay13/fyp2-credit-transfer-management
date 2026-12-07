@@ -65,6 +65,17 @@ Extraction, candidate ranking, policy validation, scheduling and awards run with
 
 The optional planning helper is disabled by default. With `LOCAL_PLANNING_AI=true` and `qwen3:8b` served by Ollama on the same machine, it can reorder already verified planning facts. Laravel owns the displayed wording and requires the response to contain each supplied identifier exactly once. It uses the default order when Ollama is unavailable or the response is invalid. Transcript content and syllabus excerpts do not enter that request. See the [Qwen3-8B model card](https://huggingface.co/Qwen/Qwen3-8B).
 
+### Connect Qwen3-8B
+
+Install [Ollama](https://ollama.com/download) on the same machine as the portal. Open Ollama, or run `ollama serve` if you use the command line only. Then run `ollama pull qwen3:8b`. Set `LOCAL_PLANNING_AI=true` in the portal's private `.env` and run:
+
+```sh
+php artisan config:clear
+php artisan portal:check-planning-ai
+```
+
+The check exercises the portal's real inference request with two fictional facts. A successful check means the model responded and the portal validated the returned identifiers. The portal uses the default order if the service is unavailable. Model weights are installed locally through Ollama.
+
 ## Reproduce the evaluation
 
 Use the [fictional evidence fixtures and their expected values](tests/Fixtures/document-evidence/) and the [focused test](tests/Feature/EvidenceDocumentBenchmarkTest.php). For an end-to-end practice case, see the [role walkthrough](docs/ROLE_REBUILD_CHANGES.md) and [fictional demo inputs](docs/demo-inputs/).
